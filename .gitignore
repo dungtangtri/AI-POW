@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 data/audit_trail.jsonl
+data/*.jsonl
 AI-POW_colab_run/
 *.log
 .env
