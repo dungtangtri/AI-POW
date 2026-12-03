@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import sys
 from datetime import datetime
+from pathlib import Path
+
+_AI_SERVICE_DIR = str(Path(__file__).resolve().parent.parent / "ai-rbac-service")
+if _AI_SERVICE_DIR not in sys.path:
+    sys.path.insert(0, _AI_SERVICE_DIR)
 
 import pandas as pd
 import plotly.express as px

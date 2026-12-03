@@ -1,89 +1,86 @@
-# AI-Powered RBAC & Zero-Trust Policy Enforcement (Group Project PoC)
+# AI-Powered RBAC & Zero-Trust Policy Enforcement (Group Project)
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dungtangtri/AI-POW/blob/main/AI_RBAC_Colab_Demo.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dungtangtri/AI-POW/blob/main/colab-poc/AI_RBAC_Colab_Demo.ipynb)
 
-Dự án bài tập nhóm môn **An toàn thông tin** (Nhóm 3 thành viên), nghiên cứu và hiện thực hóa mô phỏng từ bài báo:  
+Dự án bài tập nhóm môn **An toàn thông tin** (Nhóm 3 thành viên), nghiên cứu và hiện thực hóa từ bài báo:  
 > **Muppalaneni et al. (2025)** — *"AI-Powered Role-Based Access Control (RBAC): Automating Policy Enforcement in Enterprise Environments"*, *Journal of Advanced Computing Systems (JACS)*, Vol. 5(2), pp. 1–12.
 
-Hệ thống mô phỏng doanh nghiệp **FinHealth Enterprise** (kết hợp Y tế – **HIPAA** và Tài chính – **SOX / PCI-DSS**) để so sánh trực quan **Static RBAC truyền thống** và **AI-Powered Dynamic RBAC** tích hợp **Zero Trust (NIST SP 800-207)**.
+Hệ thống mô phỏng doanh nghiệp **FinHealth Enterprise** (Y tế – **HIPAA**, Tài chính – **SOX / PCI-DSS**, Nhân sự – **GDPR**, Hạ tầng – **SOC 2**) theo kiến trúc **Zero Trust (NIST SP 800-207)**.
 
 ---
 
-## Chạy Online trên Google Colab (Cho cả 3 thành viên — Không cần cài đặt)
-
-1. Nhấn vào nút **Open in Colab** ở đầu trang (hoặc mở trực tiếp link: `https://colab.research.google.com/github/dungtangtri/AI-POW/blob/main/AI_RBAC_Colab_Demo.ipynb`).
-2. Chọn **Runtime → Run all** (`Ctrl+F9`): Notebook tự động `git clone` toàn bộ dự án, chạy 8/8 unit tests, mô phỏng 4 kịch bản, phát hiện & thu hồi Privilege Creep, vẽ biểu đồ Benchmark và tạo file Slide `.pptx`.
-3. Chỉnh các thanh trượt ở **Ô số 4 (Interactive Request Tester)** để thử nghiệm các tham số truy cập tùy chỉnh ngay trên Colab.
-4. Đánh dấu `RUN_STREAMLIT_WEB = True` ở **Ô số 8** để mở giao diện **Web Dashboard Streamlit 4 tab** online qua đường link `https://*.trycloudflare.com`.
-
----
-
-## Cấu trúc Thư mục
+## Cấu trúc Hệ thống Theo Từng Thư mục Cấu phần
 
 ```text
 AI-POW/
-├── AI_RBAC_Colab_Demo.ipynb        # Notebook Google Colab chạy toàn bộ dự án online
-├── build_colab_notebook.py         # Script tái tạo file Colab notebook
-├── app.py                          # Giao diện Dashboard Streamlit (4 tab tương tác)
-├── requirements.txt                # Thư viện Python (tương thích Python 3.9+)
-├── pyproject.toml                  # Cấu hình pytest
-├── src/
-│   ├── models.py                   # Data models, Role-Permission, Compliance & SoD rules
-│   ├── data_generator.py           # Sinh 18 users, 1.800 logs (30 ngày), 300 benchmark & 4 presets
-│   ├── ml_engine.py                # IsolationForest UEBA, Privilege Creep Analyzer, Benchmark
-│   ├── policy_engine.py            # Static RBAC vs AI-Powered Zero-Trust RBAC + XAI reasons
-│   └── audit_logger.py             # Automated Compliance Audit Trail (JSONL / DataFrame / CSV)
-├── tests/
-│   └── test_ai_rbac.py             # 8 automated unit tests (pytest)
-├── slides/
-│   ├── generate_slides.py          # Script sinh Slide PowerPoint + biểu đồ từ số liệu PoC thật
-│   ├── AI_RBAC_Presentation.pptx   # Bộ Slide thuyết trình 16 trang (kèm Speaker Notes)
-│   ├── slide_script_and_notes.md   # Kịch bản thuyết trình ~13 phút cho TV1, TV2, TV3
-│   └── assets/                     # Biểu đồ matplotlib nhúng trong slide
-└── docs/
-    ├── group_plan_3_members.md     # Kế hoạch Sprint 5 ngày cho 3 thành viên
-    ├── report_outline.md           # Đề cương Báo cáo 5 chương + Tài liệu tham khảo chuẩn NIST
-    ├── qa_preparation.md           # 10 câu hỏi phản biện trọng tâm & gợi ý trả lời
-    └── midterm_study_guide.md      # Tài liệu ôn tập & chuẩn bị báo cáo giữa kì
+├── backend-spring/     # [Cấu phần 1] Java 21 + Spring Boot 3.4 PEP / IAM + Flyway + PostgreSQL 16
+├── ai-rbac-service/    # [Cấu phần 2] Python FastAPI PDP + IsolationForest UEBA + Privilege Creep Engine
+├── frontend-web/       # [Cấu phần 3] React 18 + Vite + TypeScript + Tailwind CSS Web Portal
+├── colab-poc/          # [Cấu phần 4] Streamlit PoC Dashboard + Google Colab Notebook (chạy online)
+├── slides/             # [Cấu phần 5] Bộ Slide Thuyết trình (.pptx) + Biểu đồ + Kịch bản nói
+├── docs/               # [Cấu phần 6] Kế hoạch 3 thành viên, Đề cương báo cáo, Q&A & Ôn tập giữa kì
+├── docker-compose.yml  # Điều phối PostgreSQL 16 + ai-rbac-service + backend-spring + frontend-web
+├── .env.example
+└── pyproject.toml
 ```
 
 ---
 
-## Hướng dẫn Cài đặt & Chạy Local (1 Lệnh)
+## 1. Chạy Hệ thống Website Microservice Thực tế (Spring Boot + PostgreSQL 16 + FastAPI + React)
 
-### 1. Cài đặt môi trường (nếu chưa có `.venv`)
+* **`backend-spring/` (Port `8080`)**: Đóng vai trò **PEP (Policy Enforcement Point) + IAM + Resource API**. Chặn mọi API nghiệp vụ qua `@AiRbacProtected`, kiểm tra JWT `token_version` và bảo vệ endpoint thu hồi quyền `/api/internal/**` bằng chữ ký **HMAC-SHA256**.
+* **`ai-rbac-service/` (Port `8000`)**: Đóng vai trò **PDP (Policy Decision Point)**. Nhận `POST /api/v1/evaluate` từ Spring Boot để chấm điểm rủi ro + XAI, và chủ động gọi ngược `POST /api/internal/permissions/revoke` (ký HMAC) sang Spring Boot để xóa quyền dư thừa trực tiếp trên PostgreSQL.
+* **`frontend-web/` (Port `5173`)**: Giao diện Website gồm Đăng nhập Persona, Resource Portal + Modal Step-up MFA (`428`), SOC Governance Auto-Revoke và Audit Trail / Benchmark.
+
+### Cách A: Chạy bằng Docker Compose (1 Lệnh)
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install --upgrade pip
-.venv/bin/pip install -r requirements.txt
+docker compose up --build
+# Truy cập Website: http://localhost:5173
 ```
 
-### 2. Chạy Dashboard Demo PoC
-```bash
-.venv/bin/streamlit run app.py
-```
+### Cách B: Chạy Local với PostgreSQL 16 thật
+1. Khởi động PostgreSQL 16 và tạo DB `ai_rbac` / `ai_rbac_test` (user `ai_rbac`, pass `ai_rbac_pass`).
+2. Chạy AI-RBAC Service (`ai-rbac-service/`):
+   ```bash
+   .venv/bin/uvicorn app.main:app --app-dir ai-rbac-service --port 8000
+   ```
+3. Chạy Spring Boot Backend (`backend-spring/`):
+   ```bash
+   JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home mvn -f backend-spring/pom.xml spring-boot:run
+   ```
+4. Chạy React Frontend (`frontend-web/`):
+   ```bash
+   cd frontend-web && npm run dev
+   ```
 
-### 3. Chạy Kiểm thử Tự động (`pytest`)
-```bash
-.venv/bin/pytest -v tests/test_ai_rbac.py
-```
+---
 
-### 4. Tái tạo lại Bộ Slide Thuyết trình (`.pptx`)
+## 2. Chạy Online trên Google Colab (Cho cả 3 thành viên — Không cần cài đặt)
+
+1. Nhấn vào nút **Open in Colab** ở đầu trang:  
+   `https://colab.research.google.com/github/dungtangtri/AI-POW/blob/main/colab-poc/AI_RBAC_Colab_Demo.ipynb`
+2. Chọn **Runtime → Run all** (`Ctrl+F9`) để tự động clone repo, chạy toàn bộ unit tests, mô phỏng 4 kịch bản, thu hồi Privilege Creep, vẽ biểu đồ Benchmark và tạo file Slide `.pptx`.
+3. Đánh dấu `RUN_STREAMLIT_WEB = True` ở **Ô số 8** để mở Web Dashboard Streamlit 4 tab qua đường link `https://*.trycloudflare.com`.
+
+### Chạy Dashboard Streamlit PoC Local
 ```bash
-PYTHONPATH=. .venv/bin/python slides/generate_slides.py
+.venv/bin/streamlit run colab-poc/app.py
 ```
 
 ---
 
-## Kịch bản Live Demo Nhanh (3 Phút)
+## 3. Chạy Kiểm thử Tự động Toàn Hệ thống
 
-1. **Tab 1 — Live Access Simulator**:
-   - Bấm **Kịch bản A (`Intern` export `client_transactions`)**: Cả Static RBAC và AI-RBAC đều chặn (`DENY_AND_ALERT`).
-   - Bấm **Kịch bản B (`Financial_Analyst` lúc 03:00 sáng, thiết bị lạ, IP Nga, export 800 bản ghi)**: **Static RBAC cho qua (`ALLOW`)**, trong khi **AI-RBAC chặn (`DENY_AND_ALERT`)** với Risk Score > 0.90 và các dòng giải thích **Explainable AI (XAI)**.
-   - Bấm **Kịch bản C (`Doctor` trực tối 21:30 qua Wi-Fi ngoài, chưa MFA)**: **AI-RBAC yêu cầu `STEP_UP_MFA`** (không khóa cứng gây gián đoạn cấp cứu).
-2. **Tab 2 — Privilege Creep & Role Mining**:
-   - Quan sát 3 tài khoản tích tụ quyền dư thừa từ bộ phận cũ (`u_hr_01`, `u_nurse_02`, `u_intern_01`) → bấm **"Auto-Revoke tất cả quyền dư thừa"** để đưa tuân thủ Least Privilege về **100%**.
-3. **Tab 3 — Compliance & Audit Trails**:
-   - Lọc nhật ký kiểm toán theo chuẩn `HIPAA`, `SOX`, `PCI_DSS` và xuất CSV.
-4. **Tab 4 — Benchmark Evaluation**:
-   - Xem biểu đồ định lượng trên 300 truy vấn: Static RBAC bỏ sót `0/60` (0%) Insider Threat, trong khi AI-RBAC phát hiện `60/60` (100%).
+```bash
+# Python Core Engine + FastAPI AI Service (12 tests)
+.venv/bin/pytest -v
+
+# Spring Boot + Real PostgreSQL 16 + Flyway (4 integration tests)
+JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home mvn -f backend-spring/pom.xml test
+
+# React TypeScript + Vite Build
+cd frontend-web && npm run build
+
+# Tái tạo lại Slide thuyết trình (.pptx)
+.venv/bin/python slides/generate_slides.py
+```

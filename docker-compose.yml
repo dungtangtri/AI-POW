@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: finhealth-postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME:-ai_rbac}
+      POSTGRES_USER: ${DB_USER:-ai_rbac}
+      POSTGRES_PASSWORD: ${DB_PASS:-ai_rbac_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ai_rbac} -d ${DB_NAME:-ai_rbac}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ai-rbac-service:
+    build:
+      context: ./ai-rbac-service
+      dockerfile: Dockerfile
+    container_name: finhealth-ai-rbac
+    environment:
+      BACKEND_BASE_URL: http://backend-spring:8080
+      INTERNAL_HMAC_SECRET: ${INTERNAL_HMAC_SECRET:-finhealth-internal-hmac-secret-2026}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend-spring:
+    build:
+      context: ./backend-spring
+      dockerfile: Dockerfile
+    container_name: finhealth-spring-pep
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-ai_rbac}
+      DB_USER: ${DB_USER:-ai_rbac}
+      DB_PASS: ${DB_PASS:-ai_rbac_pass}
+      AI_RBAC_URL: http://ai-rbac-service:8000
+      JWT_SECRET: ${JWT_SECRET:-finhealth-jwt-super-secret-key-2026-min-32-bytes-long}
+      INTERNAL_HMAC_SECRET: ${INTERNAL_HMAC_SECRET:-finhealth-internal-hmac-secret-2026}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-rbac-service:
+        condition: service_started
+
+  frontend-web:
+    build:
+      context: ./frontend-web
+      dockerfile: Dockerfile
+    container_name: finhealth-web
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend-spring
+      - ai-rbac-service
+
+volumes:
+  pgdata:

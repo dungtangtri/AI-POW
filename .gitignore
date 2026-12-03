@@ -6,3 +6,7 @@ __pycache__/
 data/audit_trail.jsonl
 AI-POW_colab_run/
 *.log
+.env
+frontend-web/node_modules/
+frontend-web/dist/
+backend-spring/target/

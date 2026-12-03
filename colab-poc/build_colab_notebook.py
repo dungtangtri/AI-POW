@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+COLAB_DIR = Path(__file__).resolve().parent
 
 GITHUB_REPO_URL = "https://github.com/dungtangtri/AI-POW"
 COLAB_OPEN_URL = (
-    "https://colab.research.google.com/github/dungtangtri/AI-POW/blob/main/AI_RBAC_Colab_Demo.ipynb"
+    "https://colab.research.google.com/github/dungtangtri/AI-POW/blob/main/colab-poc/AI_RBAC_Colab_Demo.ipynb"
 )
 
 
@@ -43,7 +43,7 @@ def build_notebook(output_path: Path) -> None:
 - **Bài báo nền tảng**: *AI-Powered Role-Based Access Control (RBAC): Automating Policy Enforcement in Enterprise Environments* (Muppalaneni et al., *JACS*, 02/2025), mở rộng theo chuẩn **NIST SP 800-207 (Zero Trust)**.
 
 ### Hướng dẫn chạy cho cả 3 thành viên (không cần cài đặt trên máy cá nhân)
-1. Chọn menu **Runtime → Run all** (hoặc **Ctrl+F9**) để tự động `git clone` code mới nhất từ GitHub, chạy unit tests (`pytest`), mô phỏng 4 kịch bản, phát hiện/thu hồi Privilege Creep, vẽ biểu đồ Benchmark và tạo lại Slide `.pptx`.
+1. Chọn menu **Runtime → Run all** (hoặc **Ctrl+F9**) để tự động `git clone` code mới nhất từ GitHub, chạy toàn bộ unit tests (`pytest`), mô phỏng 4 kịch bản, phát hiện/thu hồi Privilege Creep, vẽ biểu đồ Benchmark và tạo lại Slide `.pptx`.
 2. Dùng **Ô số 4 (Interactive Request Tester)** để chỉnh thông số User / Tài nguyên / Giờ truy cập / IP bằng giao diện kéo thả ngay trong Colab.
 3. Dùng **Ô số 8 (Tùy chọn cuối cùng)** để mở **giao diện Web Dashboard Streamlit 4 tab hoàn chỉnh** qua đường link `https://*.trycloudflare.com` cho cả nhóm và giảng viên cùng tương tác."""
         ),
@@ -69,14 +69,17 @@ else:
     subprocess.check_call(["git", "clone", REPO_URL, str(WORK_DIR)])
 
 os.chdir(WORK_DIR)
-if str(WORK_DIR) not in sys.path:
-    sys.path.insert(0, str(WORK_DIR))
+AI_SERVICE_DIR = str(WORK_DIR / "ai-rbac-service")
+if AI_SERVICE_DIR not in sys.path:
+    sys.path.insert(0, AI_SERVICE_DIR)
 
 required_pkgs = {
     "streamlit": "streamlit>=1.32,<1.45",
     "plotly": "plotly>=5.18,<6.0",
     "pptx": "python-pptx>=0.6.23,<1.1",
     "pytest": "pytest>=7.4,<9.0",
+    "fastapi": "fastapi>=0.115,<0.116",
+    "httpx": "httpx>=0.27,<0.29",
     "sklearn": "scikit-learn>=1.3,<1.7",
     "pandas": "pandas>=2.0,<2.3",
     "matplotlib": "matplotlib>=3.7,<3.10",
@@ -96,18 +99,18 @@ else:
     print("Tất cả thư viện đã sẵn sàng!")
 
 print(f"✅ Dự án đã sẵn sàng tại: {WORK_DIR}")
-print("Danh sách file chính:", sorted(p.name for p in WORK_DIR.iterdir() if not p.name.startswith(".")))
+print("Các cấu phần hệ thống:", sorted(p.name for p in WORK_DIR.iterdir() if p.is_dir() and not p.name.startswith(".")))
 """
         ),
         _code_cell(
-            """# @title 2. Chạy Automated Unit Tests (pytest — 8/8 test cases)
+            """# @title 2. Chạy Automated Unit Tests (pytest — Core Engine + FastAPI API)
 import os
 import subprocess
 import sys
 
 res = subprocess.run(
-    [sys.executable, "-m", "pytest", "-v", "tests/test_ai_rbac.py"],
-    env={**os.environ, "PYTHONPATH": "."},
+    [sys.executable, "-m", "pytest", "-v", "ai-rbac-service/tests"],
+    env={**os.environ, "PYTHONPATH": "ai-rbac-service"},
     capture_output=True,
     text=True,
 )
@@ -385,7 +388,7 @@ AUTO_DOWNLOAD_PPTX = False  # @param {type:"boolean"}
 
 res = subprocess.run(
     [sys.executable, "slides/generate_slides.py"],
-    env={**os.environ, "PYTHONPATH": "."},
+    env={**os.environ, "PYTHONPATH": "ai-rbac-service"},
     capture_output=True,
     text=True,
 )
@@ -419,7 +422,7 @@ from pathlib import Path
 if not RUN_STREAMLIT_WEB:
     print("Đang tắt chế độ Web Server (RUN_STREAMLIT_WEB = False). Đánh dấu True rồi chạy lại ô này để lấy link Web Dashboard.")
 elif platform.system() != "Linux":
-    print("Ô này dành cho môi trường Google Colab Linux. Trên macOS hãy chạy: .venv/bin/streamlit run app.py")
+    print("Ô này dành cho môi trường Google Colab Linux. Trên macOS hãy chạy: .venv/bin/streamlit run colab-poc/app.py")
 else:
     cf_bin = Path("/tmp/cloudflared")
     if not cf_bin.exists():
@@ -430,12 +433,12 @@ else:
         )
         cf_bin.chmod(0o755)
 
-    subprocess.run(["pkill", "-f", "streamlit run app.py"], stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-f", "streamlit run colab-poc/app.py"], stderr=subprocess.DEVNULL)
     subprocess.run(["pkill", "-f", "cloudflared tunnel"], stderr=subprocess.DEVNULL)
 
     st_log = open("/tmp/streamlit_colab.log", "w")
     subprocess.Popen(
-        [sys.executable, "-m", "streamlit", "run", "app.py", "--server.port", "8501", "--server.headless", "true"],
+        [sys.executable, "-m", "streamlit", "run", "colab-poc/app.py", "--server.port", "8501", "--server.headless", "true"],
         stdout=st_log,
         stderr=st_log,
     )
@@ -493,4 +496,4 @@ else:
 
 
 if __name__ == "__main__":
-    build_notebook(PROJECT_ROOT / "AI_RBAC_Colab_Demo.ipynb")
+    build_notebook(COLAB_DIR / "AI_RBAC_Colab_Demo.ipynb")

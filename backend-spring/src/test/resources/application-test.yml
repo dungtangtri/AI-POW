@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${TEST_DB_HOST:localhost}:${TEST_DB_PORT:5432}/${TEST_DB_NAME:ai_rbac_test}
+    username: ${TEST_DB_USER:ai_rbac}
+    password: ${TEST_DB_PASS:ai_rbac_pass}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    clean-disabled: false
+
+app:
+  ai-rbac:
+    base-url: http://localhost:18000
+    timeout-ms: 1500
+  security:
+    jwt-secret: finhealth-test-jwt-secret-key-2026-min-32-bytes-long
+    jwt-expiration-ms: 3600000
+    hmac-secret: finhealth-internal-hmac-secret-2026
+    hmac-skew-seconds: 60

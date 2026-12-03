@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
+
+_AI_SERVICE_DIR = str(Path(__file__).resolve().parent.parent / "ai-rbac-service")
+if _AI_SERVICE_DIR not in sys.path:
+    sys.path.insert(0, _AI_SERVICE_DIR)
 
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl_ai_rbac_cache")
 
