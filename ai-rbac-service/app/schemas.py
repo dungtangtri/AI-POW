@@ -36,34 +36,39 @@ class EvaluateResponse(BaseModel):
     static_reasons: list[str]
 
 
-class PrivilegeCreepFindingDTO(BaseModel):
+class RoleRecommendationDTO(BaseModel):
     user_id: str
     full_name: str
-    role: str
+    current_role: str
+    recommended_role: str
+    confidence: float
     department: str
     assigned_count: int
-    used_count: int
-    unused_permissions: list[str]
-    peer_unexpected_permissions: list[str]
-    excess_ratio: float
-    compliance_risks: list[str]
+    canonical_count: int
+    extra_permissions: list[str]
+    missing_permissions: list[str]
+    compliance_tags: list[str]
+    top_features: list[str]
+    role_aligned: bool
     recommendation: str
 
 
-class ScanResponse(BaseModel):
+class RoleScanResponse(BaseModel):
     total_users: int
-    over_privileged_users: int
+    misaligned_users: int
     total_assigned_permissions: int
-    total_excess_permissions: int
-    least_privilege_compliance_pct: float
-    findings: list[PrivilegeCreepFindingDTO]
+    total_extra_permissions: int
+    role_alignment_pct: float
+    model_cv_accuracy: float
+    model_macro_f1: float
+    recommendations: list[RoleRecommendationDTO]
 
 
-class AutoRevokeRequest(BaseModel):
+class RoleSyncRequest(BaseModel):
     user_id: Optional[str] = None
 
 
-class AutoRevokeItem(BaseModel):
+class RoleSyncItem(BaseModel):
     user_id: str
     full_name: str
     role: str
@@ -73,9 +78,9 @@ class AutoRevokeItem(BaseModel):
     token_version_after: Optional[int] = None
 
 
-class AutoRevokeResponse(BaseModel):
-    revoked_users_count: int
+class RoleSyncResponse(BaseModel):
+    synced_users_count: int
     total_revoked_permissions: int
-    post_least_privilege_compliance_pct: float
-    results: list[AutoRevokeItem]
+    post_role_alignment_pct: float
+    results: list[RoleSyncItem]
     raw_backend_responses: list[dict[str, Any]] = Field(default_factory=list)

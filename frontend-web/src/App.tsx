@@ -96,7 +96,7 @@ export function App() {
                 : "border-transparent text-slate-400 hover:text-white"
             }`}
           >
-            <Users className="w-4 h-4" /> 2. SOC Governance & Auto-Revoke
+            <Users className="w-4 h-4" /> 2. Role Definition & Dynamic Sync (Pha 1 & 2)
           </button>
           <button
             onClick={() => setActiveTab("audit")}

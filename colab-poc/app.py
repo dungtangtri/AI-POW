@@ -21,7 +21,7 @@ from src.data_generator import (
     get_demo_presets,
 )
 from src.ml_engine import (
-    PrivilegeCreepAnalyzer,
+    RoleRecommender,
     UEBAAnomalyDetector,
     evaluate_benchmark,
 )
@@ -47,7 +47,7 @@ def _init_state(reset: bool = False) -> None:
         hist_logs = generate_historical_logs(users, days=30, seed=42)
         detector = UEBAAnomalyDetector(contamination=0.05, random_state=42).fit(hist_logs)
         policy_engine = PolicyEngine(detector)
-        creep_analyzer = PrivilegeCreepAnalyzer()
+        role_recommender = RoleRecommender(n_estimators=100, random_state=42).fit(users, hist_logs)
         audit_logger = AuditLogger(log_path="data/audit_trail.jsonl", persist=True)
         audit_logger.clear()
 
@@ -65,7 +65,7 @@ def _init_state(reset: bool = False) -> None:
         st.session_state["hist_logs"] = hist_logs
         st.session_state["detector"] = detector
         st.session_state["policy_engine"] = policy_engine
-        st.session_state["creep_analyzer"] = creep_analyzer
+        st.session_state["role_recommender"] = role_recommender
         st.session_state["audit_logger"] = audit_logger
         st.session_state["last_eval"] = None
         st.session_state["benchmark_cache"] = None
@@ -114,7 +114,7 @@ def main() -> None:
     user_map = {u.user_id: u for u in users}
     hist_logs: pd.DataFrame = st.session_state["hist_logs"]
     policy_engine: PolicyEngine = st.session_state["policy_engine"]
-    creep_analyzer: PrivilegeCreepAnalyzer = st.session_state["creep_analyzer"]
+    role_recommender: RoleRecommender = st.session_state["role_recommender"]
     audit_logger: AuditLogger = st.session_state["audit_logger"]
 
     # Sidebar
@@ -124,7 +124,7 @@ def main() -> None:
         st.markdown("---")
         st.metric("Tổng nhân sự mô phỏng", len(users))
         st.metric("Nhật ký huấn luyện UEBA", f"{len(hist_logs):,} logs (30 ngày)")
-        st.caption("Model: `IsolationForest` (scikit-learn) + Zero-Trust Contextual Engine")
+        st.caption("Models: `RandomForest` (Pha 1) + `IsolationForest` (Pha 2)")
         st.markdown("---")
         if st.button("🔄 Reset toàn bộ trạng thái Demo", use_container_width=True):
             _init_state(reset=True)
@@ -132,20 +132,19 @@ def main() -> None:
         st.markdown("### Kịch bản Demo 3 phút")
         st.markdown(
             "1. **Tab 1**: Chạy Kịch bản A → B (Static `ALLOW`, AI `DENY`) → C (`MFA`).\n"
-            "2. **Tab 2**: Xem 3 tài khoản Privilege Creep và bấm **Auto-Revoke**.\n"
+            "2. **Tab 2**: Xem gợi ý vai trò **Random Forest** (Pha 1) và bấm **Sync Quyền** (Pha 2).\n"
             "3. **Tab 3 & 4**: Kiểm tra Audit Trail tuân thủ & Benchmark."
         )
 
     st.title("AI-Powered Role-Based Access Control (RBAC) & Zero-Trust Dashboard")
     st.markdown(
-        "Mô phỏng so sánh **Static RBAC truyền thống** và **AI-Powered Dynamic RBAC** "
-        "(UEBA `IsolationForest`, Zero-Trust Risk Scoring, Explainable AI, Privilege Creep Auto-Revocation & Compliance Audit)."
+        "Hiện thực hóa **Pha 1 (Định nghĩa vai trò bằng Random Forest)** và **Pha 2 (Cưỡng chế chính sách thời gian thực bằng Isolation Forest UEBA & Dynamic Role Sync)**."
     )
 
     tab1, tab2, tab3, tab4 = st.tabs(
         [
-            "⚡ 1. Live Access Simulator",
-            "🧹 2. Privilege Creep & Role Mining",
+            "⚡ 1. Live Policy Enforcement (Pha 2)",
+            "🧩 2. Role Definition & Sync (Pha 1 & 2)",
             "📋 3. Compliance & Audit Trails",
             "📊 4. Benchmark Evaluation",
         ]
@@ -264,82 +263,79 @@ def main() -> None:
             st.plotly_chart(_render_risk_gauge(ai_res.risk_score), use_container_width=True)
 
     # ------------------------------------------------------------------
-    # TAB 2: PRIVILEGE CREEP & ROLE MINING
+    # TAB 2: PHASE 1 ROLE RECOMMENDATION & PHASE 2 DYNAMIC SYNC
     # ------------------------------------------------------------------
     with tab2:
-        st.subheader("Phát hiện & Thu hồi Tự động Privilege Creep (Least Privilege)")
-        findings = creep_analyzer.analyze(users, hist_logs)
+        st.subheader("Pha 1: Gợi ý Vai trò (Random Forest) & Pha 2: Đồng bộ Quyền (Dynamic Sync)")
+        recs = role_recommender.recommend_all(users, hist_logs)
+        misaligned = [r for r in recs if not r.role_aligned]
 
         total_assigned = sum(len(u.assigned_permissions) for u in users)
-        total_excess = sum(
-            len(set(f.unused_permissions) | set(f.peer_unexpected_permissions))
-            for f in findings
-        )
-        lp_compliance = round(100.0 * (1.0 - total_excess / max(1, total_assigned)), 1)
+        total_extra = sum(len(r.extra_permissions) for r in recs)
+        align_pct = round(100.0 * (1.0 - total_extra / max(1, total_assigned)), 1)
 
         k1, k2, k3 = st.columns(3)
-        k1.metric("Tài khoản dư thừa quyền", len(findings))
-        k2.metric("Tổng quyền dư thừa (Attack Surface)", total_excess)
-        k3.metric("Tuân thủ Least Privilege", f"{lp_compliance}%")
+        k1.metric("Random Forest CV Accuracy", f"{role_recommender.cv_accuracy_ * 100:.1f}%")
+        k2.metric("Quyền ngoài phạm vi vai trò", total_extra)
+        k3.metric("Tuân thủ Role Alignment", f"{align_pct}%")
 
-        # Chart: Assigned vs Used permissions per user
-        used_counts = hist_logs.groupby("user_id")["permission_key"].nunique().to_dict()
+        # Chart: Assigned vs Canonical Role permissions per user
         chart_rows = []
-        for u in users:
+        for r in recs:
             chart_rows.append(
                 {
-                    "User": f"{u.full_name} ({u.role})",
-                    "Assigned": len(u.assigned_permissions),
-                    "Actively Used (30d)": used_counts.get(u.user_id, 0),
+                    "User": f"{r.full_name} ({r.recommended_role})",
+                    "Assigned": r.assigned_count,
+                    "Canonical Role": r.canonical_count,
                 }
             )
         chart_df = pd.DataFrame(chart_rows)
-        fig_creep = px.bar(
+        fig_role = px.bar(
             chart_df,
             x="User",
-            y=["Assigned", "Actively Used (30d)"],
+            y=["Assigned", "Canonical Role"],
             barmode="group",
-            title="So sánh Quyền được cấp (Assigned) vs Quyền thực tế sử dụng (30 ngày)",
+            title="So sánh Số quyền đang cấp vs Chuẩn vai trò Random Forest đề xuất",
             color_discrete_sequence=["#EF4444", "#10B981"],
         )
-        fig_creep.update_layout(height=360, xaxis_tickangle=-30)
-        st.plotly_chart(fig_creep, use_container_width=True)
+        fig_role.update_layout(height=360, xaxis_tickangle=-30)
+        st.plotly_chart(fig_role, use_container_width=True)
 
-        if not findings:
-            st.success("🎉 Toàn bộ tài khoản đã tuân thủ nguyên tắc Least Privilege (0 quyền dư thừa)!")
+        if not misaligned:
+            st.success("🎉 Toàn bộ 18 tài khoản đã đồng bộ đúng chuẩn vai trò (100% Least Privilege)!")
         else:
-            if st.button("⚡ Auto-Revoke tất cả quyền dư thừa", type="primary"):
+            if st.button("⚡ Đồng bộ quyền tất cả tài khoản theo Random Forest", type="primary"):
                 updated = users
-                for f in findings:
-                    updated, revoked = creep_analyzer.revoke_excess_permissions(updated, f.user_id, findings)
+                for r in misaligned:
+                    updated, revoked = role_recommender.align_user_permissions(updated, r.user_id, recs)
                     if revoked:
                         audit_logger.log_remediation(
-                            user_id=f.user_id,
-                            full_name=f.full_name,
-                            role=f.role,
+                            user_id=r.user_id,
+                            full_name=r.full_name,
+                            role=r.recommended_role,
                             revoked_permissions=revoked,
-                            compliance_tags=f.compliance_risks,
+                            compliance_tags=r.compliance_tags,
                         )
                 st.session_state["users"] = updated
                 st.rerun()
 
-            for f in findings:
+            for r in misaligned:
                 with st.expander(
-                    f"⚠️ {f.full_name} ({f.user_id}) — Role: {f.role} | Dư thừa: {f.excess_ratio * 100:.0f}%",
+                    f"⚠️ {r.full_name} ({r.user_id}) — AI đề xuất: {r.recommended_role} ({r.confidence * 100:.1f}%)",
                     expanded=True,
                 ):
-                    st.write(f"**Phòng ban hiện tại:** {f.department} | **Rủi ro tuân thủ:** {', '.join(f.compliance_risks)}")
-                    st.write(f"**Quyền không dùng 30 ngày:** `{', '.join(f.unused_permissions)}`")
-                    st.write(f"**Khuyến nghị:** {f.recommendation}")
-                    if st.button(f"✂️ Thu hồi quyền dư thừa của {f.user_id}", key=f"rev_{f.user_id}"):
-                        updated, revoked = creep_analyzer.revoke_excess_permissions(users, f.user_id, findings)
+                    st.write(f"**Phòng ban:** {r.department} | **Chuẩn tuân thủ:** {', '.join(r.compliance_tags)}")
+                    st.write(f"**Quyền ngoài vai trò:** `{', '.join(r.extra_permissions)}`")
+                    st.write(f"**Khuyến nghị:** {r.recommendation}")
+                    if st.button(f"✂️ Đồng bộ quyền của {r.user_id}", key=f"rev_{r.user_id}"):
+                        updated, revoked = role_recommender.align_user_permissions(users, r.user_id, recs)
                         if revoked:
                             audit_logger.log_remediation(
-                                user_id=f.user_id,
-                                full_name=f.full_name,
-                                role=f.role,
+                                user_id=r.user_id,
+                                full_name=r.full_name,
+                                role=r.recommended_role,
                                 revoked_permissions=revoked,
-                                compliance_tags=f.compliance_risks,
+                                compliance_tags=r.compliance_tags,
                             )
                         st.session_state["users"] = updated
                         st.rerun()

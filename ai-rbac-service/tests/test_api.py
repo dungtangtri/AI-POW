@@ -25,6 +25,8 @@ def test_health():
     body = resp.json()
     assert body["status"] == "UP"
     assert body["training_logs"] == 1800
+    assert len(body["models"]) == 2
+    assert body["role_model_cv_accuracy"] >= 0.90
 
 
 def test_evaluate_scenarios():
@@ -113,7 +115,7 @@ def test_evaluate_scenarios():
     assert r_c.json()["decision"] == "STEP_UP_MFA"
 
 
-def test_privilege_creep_scan_and_signed_auto_revoke():
+def test_role_recommend_and_signed_dynamic_sync():
     users = generate_users()
     logs_df = generate_historical_logs(users, days=30, seed=42)
     mutable_perms = {u.user_id: list(u.assigned_permissions) for u in users}
@@ -183,16 +185,19 @@ def test_privilege_creep_scan_and_signed_auto_revoke():
         transport=transport,
     )
     try:
-        scan_resp = client.post("/api/v1/privilege-creep/scan")
+        scan_resp = client.post("/api/v1/roles/recommend")
         assert scan_resp.status_code == 200
         scan_data = scan_resp.json()
-        assert scan_data["over_privileged_users"] == 3
+        assert scan_data["misaligned_users"] == 3
+        assert scan_data["total_extra_permissions"] == 7
+        assert scan_data["model_cv_accuracy"] >= 0.90
 
-        revoke_resp = client.post("/api/v1/privilege-creep/auto-revoke", json={})
-        assert revoke_resp.status_code == 200
-        revoke_data = revoke_resp.json()
-        assert revoke_data["revoked_users_count"] == 3
-        assert revoke_data["post_least_privilege_compliance_pct"] == 100.0
+        sync_resp = client.post("/api/v1/roles/sync-permissions", json={})
+        assert sync_resp.status_code == 200
+        sync_data = sync_resp.json()
+        assert sync_data["synced_users_count"] == 3
+        assert sync_data["total_revoked_permissions"] == 7
+        assert sync_data["post_role_alignment_pct"] == 100.0
         assert len(recorded_hmac_calls) == 3
     finally:
         ai_main.http_client_factory = original_factory
@@ -205,3 +210,4 @@ def test_benchmark_endpoint():
     assert data["total_requests"] == 300
     assert data["static_rbac"]["insider_recall"] == 0.0
     assert data["ai_rbac"]["insider_recall"] >= 0.90
+    assert data["phase1_role_recommender"]["model"] == "RandomForestClassifier"

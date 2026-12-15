@@ -59,33 +59,38 @@ export interface AdminUserItem {
   revokedPermissions: string[];
 }
 
-export interface CreepFinding {
+export interface RoleRecommendationItem {
   user_id: string;
   full_name: string;
-  role: string;
+  current_role: string;
+  recommended_role: string;
+  confidence: number;
   department: string;
   assigned_count: number;
-  used_count: number;
-  unused_permissions: string[];
-  peer_unexpected_permissions: string[];
-  excess_ratio: number;
-  compliance_risks: string[];
+  canonical_count: number;
+  extra_permissions: string[];
+  missing_permissions: string[];
+  compliance_tags: string[];
+  top_features: string[];
+  role_aligned: boolean;
   recommendation: string;
 }
 
-export interface ScanResponse {
+export interface RoleScanResponse {
   total_users: number;
-  over_privileged_users: number;
+  misaligned_users: number;
   total_assigned_permissions: number;
-  total_excess_permissions: number;
-  least_privilege_compliance_pct: number;
-  findings: CreepFinding[];
+  total_extra_permissions: number;
+  role_alignment_pct: number;
+  model_cv_accuracy: number;
+  model_macro_f1: number;
+  recommendations: RoleRecommendationItem[];
 }
 
-export interface AutoRevokeResponse {
-  revoked_users_count: number;
+export interface RoleSyncResponse {
+  synced_users_count: number;
   total_revoked_permissions: number;
-  post_least_privilege_compliance_pct: number;
+  post_role_alignment_pct: number;
   results: {
     user_id: string;
     full_name: string;
@@ -278,21 +283,21 @@ export async function resetDemoDatabase(token: string): Promise<{ status: string
   return res.json();
 }
 
-export async function aiScanPrivilegeCreep(): Promise<ScanResponse> {
-  const res = await fetch("/ai-api/api/v1/privilege-creep/scan", { method: "POST" });
+export async function aiRecommendRoles(): Promise<RoleScanResponse> {
+  const res = await fetch("/ai-api/api/v1/roles/recommend", { method: "POST" });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || "AI Scan thất bại");
+  if (!res.ok) throw new Error(data.detail || "AI Role Recommendation thất bại");
   return data;
 }
 
-export async function aiAutoRevoke(userId?: string): Promise<AutoRevokeResponse> {
-  const res = await fetch("/ai-api/api/v1/privilege-creep/auto-revoke", {
+export async function aiSyncRolePermissions(userId?: string): Promise<RoleSyncResponse> {
+  const res = await fetch("/ai-api/api/v1/roles/sync-permissions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(userId ? { user_id: userId } : {}),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || "AI Auto-Revoke thất bại");
+  if (!res.ok) throw new Error(data.detail || "AI Sync Permissions thất bại");
   return data;
 }
 

@@ -248,7 +248,7 @@ class AiRbacIntegrationTest {
     @Test
     void internalHmacAuthRejectsInvalidAndAllowsValidRevocationAndInvalidatesOldJwt() throws Exception {
         String hrToken = loginAs("hr1");
-        String body = "{\"userId\":\"u_hr_01\",\"permissionsToRevoke\":[\"financial_reports:read\",\"financial_reports:export\",\"client_transactions:read\"],\"reason\":\"Privilege Creep detected\",\"triggeredBy\":\"AI_RBAC_SERVICE\",\"complianceRisks\":[\"SOX\",\"PCI_DSS\"]}";
+        String body = "{\"userId\":\"u_hr_01\",\"permissionsToRevoke\":[\"financial_reports:read\",\"financial_reports:export\",\"client_transactions:read\"],\"reason\":\"Out-of-role permissions detected by AI Role Recommender\",\"triggeredBy\":\"AI_RBAC_SERVICE\",\"complianceRisks\":[\"SOX\",\"PCI_DSS\"]}";
 
         // 1) Invalid HMAC signature must be rejected 401
         mockMvc.perform(post("/api/internal/permissions/revoke")

@@ -5,7 +5,9 @@ from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import IsolationForest
+from sklearn.ensemble import IsolationForest, RandomForestClassifier
+from sklearn.metrics import accuracy_score, f1_score
+from sklearn.model_selection import StratifiedKFold
 
 from src.models import (
     ACTION_SEVERITY,
@@ -15,9 +17,22 @@ from src.models import (
     AccessRequest,
     Decision,
     EnforcementResult,
-    PrivilegeCreepFinding,
+    RoleRecommendation,
     User,
 )
+
+BEHAVIOR_RESOURCES: list[str] = [
+    "patient_records",
+    "non_sensitive_patient_info",
+    "employee_hr_data",
+    "financial_reports",
+    "client_transactions",
+    "system_configs",
+]
+BEHAVIOR_ACTIONS: list[str] = ["read", "write", "export", "delete"]
+ROLE_FEATURE_NAMES: list[str] = [f"res:{r}" for r in BEHAVIOR_RESOURCES] + [
+    f"act:{a}" for a in BEHAVIOR_ACTIONS
+]
 
 
 class PolicyEvaluator(Protocol):
@@ -56,8 +71,201 @@ def _extract_feature_row(
     ]
 
 
+def _extract_role_behavior_vector(permission_keys: list[str]) -> list[float]:
+    """Build a 10-dim normalized behavioral profile over 6 resources and 4 actions."""
+    res_counts = {r: 0.0 for r in BEHAVIOR_RESOURCES}
+    act_counts = {a: 0.0 for a in BEHAVIOR_ACTIONS}
+    for key in permission_keys:
+        if ":" not in key:
+            continue
+        res, act = key.split(":", 1)
+        if res in res_counts:
+            res_counts[res] += 1.0
+        if act in act_counts:
+            act_counts[act] += 1.0
+
+    total_res = sum(res_counts.values()) or 1.0
+    total_act = sum(act_counts.values()) or 1.0
+    return [res_counts[r] / total_res for r in BEHAVIOR_RESOURCES] + [
+        act_counts[a] / total_act for a in BEHAVIOR_ACTIONS
+    ]
+
+
+class RoleRecommender:
+    """Phase 1 (Defining Roles & Access Policies): Random Forest Classifier for role recommendation."""
+
+    def __init__(self, n_estimators: int = 100, random_state: int = 42, windows_per_user: int = 6) -> None:
+        self.model = RandomForestClassifier(
+            n_estimators=n_estimators,
+            random_state=random_state,
+        )
+        self.windows_per_user = windows_per_user
+        self._random_state = random_state
+        self._is_fitted: bool = False
+        self.cv_accuracy_: float = 0.0
+        self.cv_macro_f1_: float = 0.0
+
+    def fit(self, users: list[User], historical_logs_df: pd.DataFrame) -> RoleRecommender:
+        """Train Random Forest on behavioral log windows of enterprise users across roles."""
+        X_rows: list[list[float]] = []
+        y_rows: list[str] = []
+
+        for user in users:
+            user_logs = historical_logs_df[historical_logs_df["user_id"] == user.user_id]
+            if "timestamp" in user_logs.columns and len(user_logs) > 0:
+                user_logs = user_logs.sort_values("timestamp")
+            perm_keys = user_logs["permission_key"].astype(str).tolist() if len(user_logs) > 0 else []
+
+            if len(perm_keys) >= self.windows_per_user:
+                chunks = np.array_split(np.array(perm_keys, dtype=object), self.windows_per_user)
+                for chunk in chunks:
+                    X_rows.append(_extract_role_behavior_vector(chunk.tolist()))
+                    y_rows.append(user.role)
+            else:
+                seed_perms = perm_keys or list(ROLE_PERMISSIONS.get(user.role, user.assigned_permissions))
+                X_rows.append(_extract_role_behavior_vector(seed_perms))
+                y_rows.append(user.role)
+
+        X = np.asarray(X_rows, dtype=float)
+        y = np.asarray(y_rows)
+
+        # Evaluate 5-fold stratified cross-validation when enough samples per class exist
+        unique_classes, counts = np.unique(y, return_counts=True)
+        n_splits = min(5, int(counts.min())) if len(unique_classes) > 1 else 0
+        if n_splits >= 2:
+            skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=self._random_state)
+            oof_preds = np.empty_like(y)
+            for train_idx, val_idx in skf.split(X, y):
+                fold_clf = RandomForestClassifier(
+                    n_estimators=self.model.n_estimators,
+                    random_state=self._random_state,
+                )
+                fold_clf.fit(X[train_idx], y[train_idx])
+                oof_preds[val_idx] = fold_clf.predict(X[val_idx])
+            self.cv_accuracy_ = round(float(accuracy_score(y, oof_preds)), 4)
+            self.cv_macro_f1_ = round(float(f1_score(y, oof_preds, average="macro")), 4)
+
+        self.model.fit(X, y)
+        self._is_fitted = True
+        return self
+
+    def recommend_all(
+        self,
+        users: list[User],
+        historical_logs_df: pd.DataFrame,
+    ) -> list[RoleRecommendation]:
+        """Recommend optimal role & highlight out-of-role permissions per user (Phase 1 -> Phase 2)."""
+        if not self._is_fitted:
+            raise RuntimeError("RoleRecommender must be fitted before calling recommend_all().")
+
+        classes = list(self.model.classes_)
+        recommendations: list[RoleRecommendation] = []
+
+        for user in users:
+            if len(historical_logs_df) > 0:
+                user_logs = historical_logs_df[historical_logs_df["user_id"] == user.user_id]
+                perm_keys = user_logs["permission_key"].astype(str).tolist()
+            else:
+                perm_keys = []
+
+            profile_source = perm_keys or list(user.assigned_permissions)
+            vec = np.asarray([_extract_role_behavior_vector(profile_source)], dtype=float)
+            probs = self.model.predict_proba(vec)[0]
+            best_idx = int(np.argmax(probs))
+            rec_role = str(classes[best_idx])
+            confidence = round(float(probs[best_idx]), 4)
+
+            canonical_set = set(ROLE_PERMISSIONS.get(rec_role, []))
+            assigned_set = set(user.assigned_permissions)
+            extra_perms = sorted(assigned_set - canonical_set)
+            missing_perms = sorted(canonical_set - assigned_set)
+
+            # Top contributing resources/actions in user's observed profile
+            res_counts: dict[str, int] = {}
+            for key in profile_source:
+                if ":" in key:
+                    res = key.split(":", 1)[0]
+                    res_counts[res] = res_counts.get(res, 0) + 1
+            top_features = [
+                f"{res} ({cnt})"
+                for res, cnt in sorted(res_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
+            ]
+
+            compliance_tags = sorted(
+                {
+                    std
+                    for perm in (extra_perms or list(canonical_set))
+                    for std in RESOURCE_COMPLIANCE.get(perm.split(":")[0], [])
+                }
+            )
+            aligned = len(extra_perms) == 0 and user.role == rec_role
+
+            if aligned:
+                summary = (
+                    f"Phù hợp chuẩn vai trò {rec_role} (độ tin cậy {confidence*100:.1f}%), "
+                    "duy trì nguyên tắc Least Privilege."
+                )
+            else:
+                summary = (
+                    f"Random Forest đề xuất vai trò {rec_role} ({confidence*100:.1f}%): "
+                    f"cần thu hồi {len(extra_perms)} quyền ngoài phạm vi vai trò."
+                )
+
+            recommendations.append(
+                RoleRecommendation(
+                    user_id=user.user_id,
+                    full_name=user.full_name,
+                    current_role=user.role,
+                    recommended_role=rec_role,
+                    confidence=confidence,
+                    department=user.department,
+                    assigned_count=len(assigned_set),
+                    canonical_count=len(canonical_set),
+                    extra_permissions=extra_perms,
+                    missing_permissions=missing_perms,
+                    compliance_tags=compliance_tags,
+                    top_features=top_features,
+                    role_aligned=aligned,
+                    recommendation=summary,
+                )
+            )
+
+        return recommendations
+
+    def align_user_permissions(
+        self,
+        users: list[User],
+        user_id: str,
+        recommendations: list[RoleRecommendation],
+    ) -> tuple[list[User], list[str]]:
+        """Synchronize user's permissions to match AI-recommended role (Phase 2 Dynamic Adjustment)."""
+        target = next((r for r in recommendations if r.user_id == user_id), None)
+        if target is None or not target.extra_permissions:
+            return users, []
+
+        revoke_set = set(target.extra_permissions)
+        updated_users: list[User] = []
+        for u in users:
+            if u.user_id == user_id:
+                new_perms = [p for p in u.assigned_permissions if p not in revoke_set]
+                updated_users.append(
+                    User(
+                        user_id=u.user_id,
+                        full_name=u.full_name,
+                        role=u.role,
+                        department=u.department,
+                        assigned_permissions=new_perms,
+                        tenure_months=u.tenure_months,
+                        previous_department=u.previous_department,
+                    )
+                )
+            else:
+                updated_users.append(u)
+        return updated_users, sorted(revoke_set)
+
+
 class UEBAAnomalyDetector:
-    """User & Entity Behavior Analytics (UEBA) detector backed by Isolation Forest."""
+    """Phase 2 (AI-Driven Policy Enforcement): Isolation Forest behavioral risk scorer."""
 
     def __init__(self, contamination: float = 0.05, random_state: int = 42) -> None:
         self.model = IsolationForest(
@@ -111,113 +319,6 @@ class UEBAAnomalyDetector:
         span = max(0.05, self._high - self._low)
         normalized = (raw - self._low) / span
         return float(np.clip(normalized, 0.0, 1.0))
-
-
-class PrivilegeCreepAnalyzer:
-    """Detects excess/unused permissions against usage logs and peer-group baselines."""
-
-    def analyze(
-        self,
-        users: list[User],
-        historical_logs_df: pd.DataFrame,
-    ) -> list[PrivilegeCreepFinding]:
-        # Build per-user actually used permission sets from historical logs
-        used_by_user: dict[str, set[str]] = {}
-        for user in users:
-            user_logs = historical_logs_df[historical_logs_df["user_id"] == user.user_id]
-            used_by_user[user.user_id] = set(user_logs["permission_key"].tolist())
-
-        # Compute peer-group baseline per role (permissions used by >= 50% of peers in role)
-        peer_baselines: dict[str, set[str]] = {}
-        roles = sorted({u.role for u in users})
-        for role in roles:
-            role_users = [u for u in users if u.role == role]
-            perm_counts: dict[str, int] = {}
-            for ru in role_users:
-                for p in used_by_user.get(ru.user_id, set()):
-                    perm_counts[p] = perm_counts.get(p, 0) + 1
-            threshold = max(1, math.ceil(0.5 * len(role_users)))
-            baseline = {p for p, c in perm_counts.items() if c >= threshold}
-            # Fallback to canonical role permissions if logs are sparse
-            peer_baselines[role] = baseline or set(ROLE_PERMISSIONS.get(role, []))
-
-        findings: list[PrivilegeCreepFinding] = []
-        for user in users:
-            assigned_set = set(user.assigned_permissions)
-            used_set = used_by_user.get(user.user_id, set())
-            baseline_set = peer_baselines.get(user.role, set())
-
-            unused = sorted(assigned_set - used_set)
-            peer_unexpected = sorted(assigned_set - baseline_set)
-            excess_union = sorted(set(unused) | set(peer_unexpected))
-
-            if excess_union:
-                excess_ratio = round(len(excess_union) / max(1, len(assigned_set)), 3)
-                compliance_risks = sorted(
-                    {
-                        std
-                        for perm in excess_union
-                        for std in RESOURCE_COMPLIANCE.get(perm.split(":")[0], [])
-                    }
-                )
-                prev_note = (
-                    f" (còn tồn dư quyền từ bộ phận cũ: {user.previous_department})"
-                    if user.previous_department
-                    else ""
-                )
-                findings.append(
-                    PrivilegeCreepFinding(
-                        user_id=user.user_id,
-                        full_name=user.full_name,
-                        role=user.role,
-                        department=user.department,
-                        assigned_count=len(assigned_set),
-                        used_count=len(used_set),
-                        unused_permissions=unused,
-                        peer_unexpected_permissions=peer_unexpected,
-                        excess_ratio=excess_ratio,
-                        compliance_risks=compliance_risks,
-                        recommendation=(
-                            f"Thu hồi {len(excess_union)} quyền dư thừa để đưa về chuẩn Least Privilege"
-                            f"{prev_note}."
-                        ),
-                    )
-                )
-        return findings
-
-    def revoke_excess_permissions(
-        self,
-        users: list[User],
-        user_id: str,
-        findings: list[PrivilegeCreepFinding],
-    ) -> tuple[list[User], list[str]]:
-        """Remove detected unused/peer-unexpected permissions for a user."""
-        target_finding = next((f for f in findings if f.user_id == user_id), None)
-        if target_finding is None:
-            return users, []
-
-        to_revoke = sorted(
-            set(target_finding.unused_permissions) | set(target_finding.peer_unexpected_permissions)
-        )
-        revoke_set = set(to_revoke)
-        updated_users: list[User] = []
-        for u in users:
-            if u.user_id == user_id:
-                new_perms = [p for p in u.assigned_permissions if p not in revoke_set]
-                updated_users.append(
-                    User(
-                        user_id=u.user_id,
-                        full_name=u.full_name,
-                        role=u.role,
-                        department=u.department,
-                        assigned_permissions=new_perms,
-                        tenure_months=u.tenure_months,
-                        previous_department=u.previous_department,
-                    )
-                )
-            else:
-                updated_users.append(u)
-        return updated_users, to_revoke
 
 
 def _compute_metrics(y_true: list[bool], y_pred: list[bool], labels: list[dict[str, Any]]) -> dict[str, Any]:

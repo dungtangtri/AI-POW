@@ -260,61 +260,61 @@ fig_custom.show()
             cell_view="form",
         ),
         _code_cell(
-            """# @title 5. Phát hiện & Thu hồi Tự động Privilege Creep + Compliance Audit Trail
+            """# @title 5. Pha 1 Role Recommendation (Random Forest) & Pha 2 Dynamic Role Sync + Audit Trail
 import pandas as pd
 import plotly.express as px
-from src.ml_engine import PrivilegeCreepAnalyzer
+from src.ml_engine import RoleRecommender
 
-creep_analyzer = PrivilegeCreepAnalyzer()
-findings = creep_analyzer.analyze(users, hist_logs)
+recommender = RoleRecommender(n_estimators=100, random_state=42).fit(users, hist_logs)
+recs = recommender.recommend_all(users, hist_logs)
+misaligned = [r for r in recs if not r.role_aligned]
 
-print(f"Phát hiện {len(findings)} tài khoản bị Privilege Creep:")
-creep_rows = []
-for f in findings:
-    creep_rows.append(
+print(f"Random Forest CV Accuracy: {recommender.cv_accuracy_ * 100:.1f}% | Phát hiện {len(misaligned)} tài khoản cần đồng bộ quyền:")
+rec_rows = []
+for r in misaligned:
+    rec_rows.append(
         {
-            "User ID": f.user_id,
-            "Họ tên": f.full_name,
-            "Role": f.role,
-            "Được cấp": f.assigned_count,
-            "Thực tế dùng (30d)": f.used_count,
-            "Tỷ lệ dư thừa": f"{f.excess_ratio * 100:.1f}%",
-            "Quyền dư thừa": ", ".join(f.unused_permissions),
-            "Chuẩn rủi ro": ", ".join(f.compliance_risks),
+            "User ID": r.user_id,
+            "Họ tên": r.full_name,
+            "AI Role": f"{r.recommended_role} ({r.confidence * 100:.1f}%)",
+            "Được cấp": r.assigned_count,
+            "Chuẩn vai trò": r.canonical_count,
+            "Quyền ngoài vai trò": ", ".join(r.extra_permissions),
+            "Chuẩn rủi ro": ", ".join(r.compliance_tags),
         }
     )
-print(pd.DataFrame(creep_rows).to_string(index=False))
+print(pd.DataFrame(rec_rows).to_string(index=False))
 
-used_counts = hist_logs.groupby("user_id")["permission_key"].nunique().to_dict()
 chart_df = pd.DataFrame(
     [
         {
-            "User": f"{u.user_id} ({u.role})",
-            "Assigned": len(u.assigned_permissions),
-            "Actively Used (30d)": used_counts.get(u.user_id, 0),
+            "User": f"{r.user_id} ({r.recommended_role})",
+            "Assigned": r.assigned_count,
+            "Canonical Role": r.canonical_count,
         }
-        for u in users
+        for r in recs
     ]
 )
-fig_creep = px.bar(
+fig_role = px.bar(
     chart_df,
     x="User",
-    y=["Assigned", "Actively Used (30d)"],
+    y=["Assigned", "Canonical Role"],
     barmode="group",
-    title="Privilege Creep: Quyền được cấp vs Quyền thực tế dùng (18 nhân sự)",
+    title="Pha 1 & 2: Quyền đang cấp vs Chuẩn vai trò Random Forest (18 nhân sự)",
     color_discrete_sequence=["#EF4444", "#10B981"],
 )
-fig_creep.update_layout(xaxis_tickangle=-35, height=400)
-fig_creep.show()
+fig_role.update_layout(xaxis_tickangle=-35, height=400)
+fig_role.show()
 
 updated_users = users
-for f in findings:
-    updated_users, revoked = creep_analyzer.revoke_excess_permissions(updated_users, f.user_id, findings)
+for r in misaligned:
+    updated_users, revoked = recommender.align_user_permissions(updated_users, r.user_id, recs)
     if revoked:
-        audit_logger.log_remediation(f.user_id, f.full_name, f.role, revoked, f.compliance_risks)
+        audit_logger.log_remediation(r.user_id, r.full_name, r.recommended_role, revoked, r.compliance_tags)
 
-post_findings = creep_analyzer.analyze(updated_users, hist_logs)
-print(f"\\n✅ Sau Auto-Revoke: còn {len(post_findings)} tài khoản dư thừa quyền (100% Least Privilege).")
+post_recs = recommender.recommend_all(updated_users, hist_logs)
+post_misaligned = [r for r in post_recs if not r.role_aligned]
+print(f"\\n✅ Sau Dynamic Sync: còn {len(post_misaligned)} tài khoản lệch chuẩn vai trò (100% Least Privilege).")
 
 print("\\n=== COMPLIANCE AUDIT TRAIL ===")
 audit_df = audit_logger.to_dataframe()

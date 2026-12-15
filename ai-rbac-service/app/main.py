@@ -16,7 +16,7 @@ from src.data_generator import (
     generate_users,
 )
 from src.ml_engine import (
-    PrivilegeCreepAnalyzer,
+    RoleRecommender,
     UEBAAnomalyDetector,
     evaluate_benchmark,
 )
@@ -24,13 +24,13 @@ from src.models import AccessRequest, User
 from src.policy_engine import PolicyEngine
 
 from .schemas import (
-    AutoRevokeItem,
-    AutoRevokeRequest,
-    AutoRevokeResponse,
     EvaluateRequest,
     EvaluateResponse,
-    PrivilegeCreepFindingDTO,
-    ScanResponse,
+    RoleRecommendationDTO,
+    RoleScanResponse,
+    RoleSyncItem,
+    RoleSyncRequest,
+    RoleSyncResponse,
 )
 from .security import build_signed_headers
 
@@ -41,9 +41,9 @@ INTERNAL_HMAC_SECRET = os.environ.get(
 )
 
 app = FastAPI(
-    title="AI-Powered RBAC Decision & Governance Service (PDP)",
+    title="AI-Powered RBAC Decision & Role Policy Service (PDP)",
     version="1.0.0",
-    description="Zero-Trust Risk Engine, Isolation Forest UEBA & Privilege Creep Analyzer",
+    description="Phase 1 Random Forest Role Definition & Phase 2 Isolation Forest Real-Time Enforcement",
 )
 
 app.add_middleware(
@@ -54,12 +54,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Train Isolation Forest UEBA baseline at startup from 30-day normal enterprise logs
+# Train Phase 1 (Random Forest Role Recommender) and Phase 2 (Isolation Forest UEBA) at startup
 _baseline_users = generate_users()
 _baseline_logs = generate_historical_logs(_baseline_users, days=30, seed=42)
+_role_recommender = RoleRecommender(n_estimators=100, random_state=42).fit(
+    _baseline_users, _baseline_logs
+)
 _detector = UEBAAnomalyDetector(contamination=0.05, random_state=42).fit(_baseline_logs)
 _policy_engine = PolicyEngine(_detector)
-_creep_analyzer = PrivilegeCreepAnalyzer()
 
 
 def _create_http_client() -> httpx.AsyncClient:
@@ -70,7 +72,6 @@ http_client_factory: Callable[[], httpx.AsyncClient] = _create_http_client
 
 
 def _build_timestamp(hour: int, minute: int, day_of_week: int) -> datetime:
-    # Base Monday = 2026-11-23
     base_monday = datetime(2026, 11, 23, 0, 0, 0)
     target = base_monday + timedelta(days=int(day_of_week))
     return target.replace(hour=int(hour), minute=int(minute), second=0)
@@ -81,7 +82,12 @@ def health() -> dict[str, Any]:
     return {
         "status": "UP",
         "service": "ai-rbac-service",
-        "model": "IsolationForest",
+        "models": [
+            "RandomForestClassifier (Phase 1 - Role Definition)",
+            "IsolationForest (Phase 2 - Policy Enforcement)",
+        ],
+        "role_model_cv_accuracy": _role_recommender.cv_accuracy_,
+        "role_model_macro_f1": _role_recommender.cv_macro_f1_,
         "training_logs": len(_baseline_logs),
         "backend_base_url": BACKEND_BASE_URL,
     }
@@ -182,75 +188,79 @@ async def _fetch_backend_snapshot() -> tuple[list[User], pd.DataFrame]:
     return users, logs_df
 
 
-def _to_scan_response(users: list[User], findings: list[Any]) -> ScanResponse:
+def _to_role_scan_response(users: list[User], recs: list[Any]) -> RoleScanResponse:
     total_assigned = sum(len(u.assigned_permissions) for u in users)
-    total_excess = sum(
-        len(set(f.unused_permissions) | set(f.peer_unexpected_permissions))
-        for f in findings
-    )
-    compliance_pct = round(100.0 * (1.0 - total_excess / max(1, total_assigned)), 1)
+    total_extra = sum(len(r.extra_permissions) for r in recs)
+    misaligned = sum(1 for r in recs if not r.role_aligned)
+    alignment_pct = round(100.0 * (1.0 - total_extra / max(1, total_assigned)), 1)
     dtos = [
-        PrivilegeCreepFindingDTO(
-            user_id=f.user_id,
-            full_name=f.full_name,
-            role=f.role,
-            department=f.department,
-            assigned_count=f.assigned_count,
-            used_count=f.used_count,
-            unused_permissions=f.unused_permissions,
-            peer_unexpected_permissions=f.peer_unexpected_permissions,
-            excess_ratio=f.excess_ratio,
-            compliance_risks=f.compliance_risks,
-            recommendation=f.recommendation,
+        RoleRecommendationDTO(
+            user_id=r.user_id,
+            full_name=r.full_name,
+            current_role=r.current_role,
+            recommended_role=r.recommended_role,
+            confidence=r.confidence,
+            department=r.department,
+            assigned_count=r.assigned_count,
+            canonical_count=r.canonical_count,
+            extra_permissions=r.extra_permissions,
+            missing_permissions=r.missing_permissions,
+            compliance_tags=r.compliance_tags,
+            top_features=r.top_features,
+            role_aligned=r.role_aligned,
+            recommendation=r.recommendation,
         )
-        for f in findings
+        for r in recs
     ]
-    return ScanResponse(
+    return RoleScanResponse(
         total_users=len(users),
-        over_privileged_users=len(findings),
+        misaligned_users=misaligned,
         total_assigned_permissions=total_assigned,
-        total_excess_permissions=total_excess,
-        least_privilege_compliance_pct=compliance_pct,
-        findings=dtos,
+        total_extra_permissions=total_extra,
+        role_alignment_pct=alignment_pct,
+        model_cv_accuracy=_role_recommender.cv_accuracy_,
+        model_macro_f1=_role_recommender.cv_macro_f1_,
+        recommendations=dtos,
     )
 
 
-@app.post("/api/v1/privilege-creep/scan", response_model=ScanResponse)
-async def scan_privilege_creep() -> ScanResponse:
+@app.post("/api/v1/roles/recommend", response_model=RoleScanResponse)
+async def recommend_roles() -> RoleScanResponse:
+    """Phase 1: Pull PostgreSQL IAM snapshot and run Random Forest role recommendation."""
     users, logs_df = await _fetch_backend_snapshot()
-    findings = _creep_analyzer.analyze(users, logs_df)
-    return _to_scan_response(users, findings)
+    recs = _role_recommender.recommend_all(users, logs_df)
+    return _to_role_scan_response(users, recs)
 
 
-@app.post("/api/v1/privilege-creep/auto-revoke", response_model=AutoRevokeResponse)
-async def auto_revoke_privilege_creep(
-    req: Optional[AutoRevokeRequest] = None,
-) -> AutoRevokeResponse:
+@app.post("/api/v1/roles/sync-permissions", response_model=RoleSyncResponse)
+async def sync_role_permissions(
+    req: Optional[RoleSyncRequest] = None,
+) -> RoleSyncResponse:
+    """Phase 2 Dynamic Role Adjustment: Revoke out-of-role permissions in Spring Boot DB via HMAC."""
     users, logs_df = await _fetch_backend_snapshot()
-    findings = _creep_analyzer.analyze(users, logs_df)
+    recs = _role_recommender.recommend_all(users, logs_df)
+    targets = [r for r in recs if r.extra_permissions]
 
     if req and req.user_id:
-        findings = [f for f in findings if f.user_id == req.user_id]
+        targets = [r for r in targets if r.user_id == req.user_id]
 
     revoke_path = "/api/internal/permissions/revoke"
-    results: list[AutoRevokeItem] = []
+    results: list[RoleSyncItem] = []
     raw_responses: list[dict[str, Any]] = []
     total_revoked = 0
 
     async with http_client_factory() as client:
-        for f in findings:
-            perms_to_revoke = sorted(
-                set(f.unused_permissions) | set(f.peer_unexpected_permissions)
-            )
+        for r in targets:
+            perms_to_revoke = list(r.extra_permissions)
             if not perms_to_revoke:
                 continue
 
             body_dict = {
-                "userId": f.user_id,
+                "userId": r.user_id,
                 "permissionsToRevoke": perms_to_revoke,
-                "reason": f.recommendation,
+                "reason": r.recommendation,
                 "triggeredBy": "AI_RBAC_SERVICE",
-                "complianceRisks": f.compliance_risks,
+                "complianceRisks": r.compliance_tags,
             }
             body_str = json.dumps(body_dict, separators=(",", ":"), ensure_ascii=False)
             headers = build_signed_headers(
@@ -282,26 +292,25 @@ async def auto_revoke_privilege_creep(
             raw_responses.append(resp_json)
             total_revoked += len(perms_to_revoke)
             results.append(
-                AutoRevokeItem(
-                    user_id=f.user_id,
-                    full_name=f.full_name,
-                    role=f.role,
+                RoleSyncItem(
+                    user_id=r.user_id,
+                    full_name=r.full_name,
+                    role=r.recommended_role,
                     revoked_permissions=perms_to_revoke,
-                    compliance_risks=f.compliance_risks,
+                    compliance_risks=r.compliance_tags,
                     backend_status=resp.status_code,
                     token_version_after=resp_json.get("tokenVersion"),
                 )
             )
 
-    # Re-fetch snapshot to reflect true post-revocation DB state
     post_users, post_logs = await _fetch_backend_snapshot()
-    post_findings = _creep_analyzer.analyze(post_users, post_logs)
-    post_scan = _to_scan_response(post_users, post_findings)
+    post_recs = _role_recommender.recommend_all(post_users, post_logs)
+    post_scan = _to_role_scan_response(post_users, post_recs)
 
-    return AutoRevokeResponse(
-        revoked_users_count=len(results),
+    return RoleSyncResponse(
+        synced_users_count=len(results),
         total_revoked_permissions=total_revoked,
-        post_least_privilege_compliance_pct=post_scan.least_privilege_compliance_pct,
+        post_role_alignment_pct=post_scan.role_alignment_pct,
         results=results,
         raw_backend_responses=raw_responses,
     )
@@ -311,4 +320,10 @@ async def auto_revoke_privilege_creep(
 def get_benchmark() -> dict[str, Any]:
     users_map = {u.user_id: u for u in _baseline_users}
     bm_reqs, bm_labels = generate_benchmark_dataset(_baseline_users, seed=42)
-    return evaluate_benchmark(_policy_engine, users_map, bm_reqs, bm_labels)
+    bm = evaluate_benchmark(_policy_engine, users_map, bm_reqs, bm_labels)
+    bm["phase1_role_recommender"] = {
+        "model": "RandomForestClassifier",
+        "cv_accuracy": _role_recommender.cv_accuracy_,
+        "macro_f1": _role_recommender.cv_macro_f1_,
+    }
+    return bm

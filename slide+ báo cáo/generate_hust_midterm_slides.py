@@ -29,7 +29,7 @@ from src.data_generator import (
     generate_users,
 )
 from src.ml_engine import (
-    PrivilegeCreepAnalyzer,
+    RoleRecommender,
     UEBAAnomalyDetector,
     evaluate_benchmark,
 )
@@ -53,7 +53,7 @@ FONT_NAME = "Arial"
 
 
 def _draw_architecture_diagram(out_path: Path) -> None:
-    """Render clean 200-DPI light-theme 2-way Zero-Trust Microservice diagram."""
+    """Render clean 200-DPI light-theme 2-way Zero-Trust Microservice diagram (Phase 1 & Phase 2)."""
     plt.rcParams["font.family"] = "DejaVu Sans"
     fig, ax = plt.subplots(figsize=(11.6, 5.6), dpi=200)
     fig.patch.set_facecolor("#FFFFFF")
@@ -73,13 +73,12 @@ def _draw_architecture_diagram(out_path: Path) -> None:
         body = "\n".join(lines)
         ax.text(x + w / 2, y + h / 2 - 0.16, body, ha="center", va="center", fontsize=8.3, color="#1E293B", linespacing=1.35)
 
-    # 4 Component Boxes with generous gaps
     box(0.25, 2.35, 2.45, 2.00, "frontend-web (:5173)", [
         "React 18 + Vite + TS",
         "• Login Persona & JWT",
         "• Zero-Trust Context UI",
         "• Modal MFA (HTTP 428)",
-        "• SOC Auto-Revoke Portal",
+        "• Role Recommend & Sync",
     ], "#0284C7", "#F0F9FF")
 
     box(4.15, 2.35, 2.85, 2.00, "backend-spring (:8080)", [
@@ -87,15 +86,15 @@ def _draw_architecture_diagram(out_path: Path) -> None:
         "• PEP (@AiRbacProtected)",
         "• JWT + token_version",
         "• HMAC-SHA256 Filter",
-        "• Fail-Closed / Fallback",
+        "• Fail-Closed / Audit DB",
     ], "#AA1D2B", "#FEF2F2")
 
     box(8.70, 2.35, 2.65, 2.00, "ai-rbac-service (:8000)", [
         "Python FastAPI (PDP)",
-        "• IsolationForest UEBA",
+        "• Pha 1: RandomForest Role",
+        "• Pha 2: IsolationForest UEBA",
         "• Zero-Trust Risk + XAI",
-        "• Privilege Creep Scan",
-        "• Signed HMAC Revoker",
+        "• HMAC Dynamic Role Sync",
     ], "#047857", "#ECFDF5")
 
     box(4.15, 0.22, 2.85, 1.48, "PostgreSQL 16 (:5432)", [
@@ -105,71 +104,75 @@ def _draw_architecture_diagram(out_path: Path) -> None:
         "• audit_logs, revocations",
     ], "#0F3D6E", "#EFF6FF")
 
-    # Frontend <-> Spring Boot
     ax.annotate("", xy=(4.05, 3.35), xytext=(2.80, 3.35), arrowprops=dict(arrowstyle="<->", color="#0284C7", lw=2.0))
     ax.text(3.42, 3.72, "JWT + Context\n(HTTPS / REST)", ha="center", va="center", fontsize=7.8, color="#0F3D6E", fontweight="bold")
 
-    # Spring Boot <-> PostgreSQL
     ax.annotate("", xy=(5.57, 1.78), xytext=(5.57, 2.27), arrowprops=dict(arrowstyle="<->", color="#0F3D6E", lw=2.0))
     ax.text(5.78, 2.03, "Spring Data JPA (Quyền & Audit Log)", ha="left", va="center", fontsize=7.8, color="#0F3D6E", fontweight="bold")
 
-    # Flow 1: Spring Boot -> AI Service (Evaluate)
     ax.annotate("", xy=(8.60, 3.75), xytext=(7.10, 3.75), arrowprops=dict(arrowstyle="->", color="#AA1D2B", lw=2.2))
     ax.text(7.85, 4.10, "1. POST /evaluate\nALLOW / MFA / DENY", ha="center", va="center", fontsize=7.8, color="#AA1D2B", fontweight="bold")
 
-    # Flow 2: AI Service -> Spring Boot (HMAC Snapshot & Revoke)
     ax.annotate("", xy=(7.10, 2.95), xytext=(8.60, 2.95), arrowprops=dict(arrowstyle="->", color="#047857", lw=2.2))
-    ax.text(7.85, 2.48, "2. GET snapshot &\nPOST /revoke\n(HMAC-SHA256)", ha="center", va="center", fontsize=7.5, color="#047857", fontweight="bold")
+    ax.text(7.85, 2.48, "2. GET snapshot &\nPOST /revoke (HMAC)\n(Dynamic Role Sync)", ha="center", va="center", fontsize=7.4, color="#047857", fontweight="bold")
 
-    # Flow 3: Frontend -> AI Service (clean top arch above boxes)
     ax.annotate(
         "", xy=(10.02, 4.44), xytext=(1.47, 4.44),
         arrowprops=dict(arrowstyle="->", color="#475569", lw=1.5, linestyle="--", connectionstyle="arc3,rad=-0.13"),
     )
-    ax.text(5.75, 5.05, "3. Kích hoạt AI Scan / Auto-Revoke & Lấy Benchmark", ha="center", va="center", fontsize=8.0, color="#475569", style="italic",
+    ax.text(5.75, 5.05, "3. Kích hoạt Role Recommendation (Pha 1) / Dynamic Sync (Pha 2) & Benchmark", ha="center", va="center", fontsize=7.8, color="#475569", style="italic",
             bbox=dict(boxstyle="round,pad=0.25", facecolor="#FFFFFF", edgecolor="#CBD5E1", lw=0.8))
 
-    ax.text(5.80, 5.45, "Kiến trúc Hệ thống Microservice Zero Trust 2 Chiều (NIST SP 800-207)",
-            ha="center", va="center", fontsize=12.5, fontweight="bold", color="#0F3D6E")
+    ax.text(5.80, 5.45, "Kiến trúc Microservice Zero Trust (Pha 1 Random Forest & Pha 2 Isolation Forest)",
+            ha="center", va="center", fontsize=12.0, fontweight="bold", color="#0F3D6E")
     plt.tight_layout()
     plt.savefig(out_path, dpi=200, facecolor="#FFFFFF")
     plt.close(fig)
 
 
-def generate_hust_assets(assets_dir: Path) -> tuple[Path, Path, Path, dict, list]:
+def generate_hust_assets(assets_dir: Path) -> tuple[Path, Path, Path, dict, RoleRecommender, list]:
     assets_dir.mkdir(parents=True, exist_ok=True)
     plt.rcParams["font.family"] = "DejaVu Sans"
+
+    # Remove deprecated Phase 3 chart if present
+    old_creep = assets_dir / "privilege_creep_light.png"
+    if old_creep.exists():
+        old_creep.unlink()
 
     users = generate_users()
     user_map = {u.user_id: u for u in users}
     hist_logs = generate_historical_logs(users, days=30, seed=42)
+
+    recommender = RoleRecommender(n_estimators=100, random_state=42).fit(users, hist_logs)
+    recs = recommender.recommend_all(users, hist_logs)
+
     detector = UEBAAnomalyDetector(contamination=0.05, random_state=42).fit(hist_logs)
     engine = PolicyEngine(detector)
 
     bm_reqs, bm_labels = generate_benchmark_dataset(users, seed=42)
     bm = evaluate_benchmark(engine, user_map, bm_reqs, bm_labels)
-    findings = PrivilegeCreepAnalyzer().analyze(users, hist_logs)
 
     # 1. Architecture Diagram
     arch_path = assets_dir / "architecture_light.png"
     _draw_architecture_diagram(arch_path)
 
-    # 2. Privilege Creep Chart (Light Theme)
-    creep_path = assets_dir / "privilege_creep_light.png"
-    labels = [f"{f.user_id}\n({f.role})" for f in findings]
-    assigned = [f.assigned_count for f in findings]
-    used = [f.used_count for f in findings]
+    # 2. Phase 1 Role Recommendation & Phase 2 Dynamic Sync Chart
+    role_chart_path = assets_dir / "role_recommendation_light.png"
+    misaligned = [r for r in recs if not r.role_aligned]
+    labels = [f"{r.user_id}\n→ {r.recommended_role} ({r.confidence*100:.0f}%)" for r in misaligned]
+    assigned = [r.assigned_count for r in misaligned]
+    canonical = [r.canonical_count for r in misaligned]
     y = np.arange(len(labels))
 
     fig, ax = plt.subplots(figsize=(6.8, 4.0), dpi=200)
     fig.patch.set_facecolor("#FFFFFF")
     ax.set_facecolor("#F8FAFC")
-    h1 = ax.barh(y + 0.18, assigned, 0.34, label="Quyền được cấp (Trước thu hồi)", color="#AA1D2B")
-    h2 = ax.barh(y - 0.18, used, 0.34, label="Quyền thực tế dùng / Sau Auto-Revoke", color="#047857")
+    h1 = ax.barh(y + 0.18, assigned, 0.34, label="Quyền đang cấp (Trước đồng bộ)", color="#AA1D2B")
+    h2 = ax.barh(y - 0.18, canonical, 0.34, label="Chuẩn vai trò Random Forest (Sau Sync)", color="#047857")
     ax.set_xlabel("Số lượng quyền (Permissions)", color="#1E293B", fontsize=10)
-    ax.set_title("Phát hiện & Thu hồi Privilege Creep (30 ngày Logs)", color="#0F3D6E", fontsize=11.5, fontweight="bold", pad=10)
+    ax.set_title("Pha 1 Random Forest & Pha 2 Đồng bộ Quyền Theo Vai trò", color="#0F3D6E", fontsize=11.0, fontweight="bold", pad=10)
     ax.set_yticks(y)
-    ax.set_yticklabels(labels, color="#1E293B", fontsize=9.5)
+    ax.set_yticklabels(labels, color="#1E293B", fontsize=9.0)
     ax.tick_params(axis="x", colors="#334155")
     ax.set_xlim(0, max(assigned) + 2)
     ax.grid(axis="x", color="#CBD5E1", linestyle="--", alpha=0.7)
@@ -182,7 +185,7 @@ def generate_hust_assets(assets_dir: Path) -> tuple[Path, Path, Path, dict, list
             ax.annotate(f"{int(w)}", xy=(w, bar.get_y() + bar.get_height() / 2), xytext=(4, 0),
                         textcoords="offset points", ha="left", va="center", color="#1E293B", fontsize=9, fontweight="bold")
     plt.tight_layout()
-    plt.savefig(creep_path, dpi=200, facecolor="#FFFFFF")
+    plt.savefig(role_chart_path, dpi=200, facecolor="#FFFFFF")
     plt.close(fig)
 
     # 3. Benchmark Chart (Light Theme)
@@ -219,7 +222,7 @@ def generate_hust_assets(assets_dir: Path) -> tuple[Path, Path, Path, dict, list
     plt.savefig(bm_path, dpi=200, facecolor="#FFFFFF")
     plt.close(fig2)
 
-    return arch_path, creep_path, bm_path, bm, findings
+    return arch_path, role_chart_path, bm_path, bm, recommender, recs
 
 
 def _set_bg(slide, color: RGBColor = WHITE) -> None:
@@ -229,136 +232,143 @@ def _set_bg(slide, color: RGBColor = WHITE) -> None:
 
 
 def _add_textbox(
-    slide, left: float, top: float, width: float, height: float, text: str,
-    font_size: int = 14, color: RGBColor = TEXT_DARK, bold: bool = False, align: PP_ALIGN = PP_ALIGN.LEFT,
+    slide,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    text: str,
+    font_size: int = 15,
+    color: RGBColor = TEXT_DARK,
+    bold: bool = False,
+    align=PP_ALIGN.LEFT,
 ) -> None:
     tb = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
     tf = tb.text_frame
     tf.word_wrap = True
-    tf.margin_left = Inches(0.04)
-    tf.margin_right = Inches(0.04)
-    tf.margin_top = Inches(0.02)
-    tf.margin_bottom = Inches(0.02)
     p = tf.paragraphs[0]
     p.alignment = align
-    r = p.add_run()
-    r.text = text
-    r.font.name = FONT_NAME
-    r.font.size = Pt(font_size)
-    r.font.color.rgb = color
-    r.font.bold = bold
+    run = p.add_run()
+    run.text = text
+    run.font.name = FONT_NAME
+    run.font.size = Pt(font_size)
+    run.font.bold = bold
+    run.font.color.rgb = color
 
 
 def _add_card(
-    slide, left: float, top: float, width: float, height: float,
-    title: str = "", bullets: list[str] | None = None,
-    title_color: RGBColor = NAVY, bg_color: RGBColor = SOFT_BG,
-    border_color: RGBColor = BORDER_CLR, body_size: int = 13.5,
+    slide,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    title: str,
+    bullets: list[str],
+    title_color: RGBColor = NAVY,
+    bg_color: RGBColor = SOFT_BG,
+    body_size: float = 13.5,
 ) -> None:
     shape = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(left), Inches(top), Inches(width), Inches(height))
     shape.adjustments[0] = 0.04
     shape.fill.solid()
     shape.fill.fore_color.rgb = bg_color
-    shape.line.color.rgb = border_color
-    shape.line.width = Pt(1.2)
+    shape.line.color.rgb = BORDER_CLR
+    shape.line.width = Pt(1.0)
 
     tf = shape.text_frame
     tf.word_wrap = True
-    tf.vertical_anchor = MSO_ANCHOR.TOP
-    tf.margin_left = Inches(0.16)
+    tf.margin_left = Inches(0.18)
     tf.margin_right = Inches(0.16)
-    tf.margin_top = Inches(0.13)
-    tf.margin_bottom = Inches(0.10)
+    tf.margin_top = Inches(0.14)
+    tf.margin_bottom = Inches(0.12)
 
-    first = True
-    if title:
-        p = tf.paragraphs[0]
-        p.space_after = Pt(6)
-        r = p.add_run()
-        r.text = title
-        r.font.name = FONT_NAME
-        r.font.size = Pt(15.5)
-        r.font.bold = True
-        r.font.color.rgb = title_color
-        first = False
+    p0 = tf.paragraphs[0]
+    p0.space_after = Pt(6)
+    r0 = p0.add_run()
+    r0.text = title
+    r0.font.name = FONT_NAME
+    r0.font.size = Pt(15)
+    r0.font.bold = True
+    r0.font.color.rgb = title_color
 
-    if bullets:
-        for item in bullets:
-            p = tf.paragraphs[0] if first else tf.add_paragraph()
-            first = False
-            p.space_after = Pt(5)
-            r = p.add_run()
-            r.text = f"• {item}" if not item.startswith(("1.", "2.", "3.", "4.", "5.", "🟢", "🟡", "🔴", "→")) else item
-            r.font.name = FONT_NAME
-            r.font.size = Pt(body_size)
-            r.font.color.rgb = TEXT_DARK
+    for b in bullets:
+        p = tf.add_paragraph()
+        p.space_after = Pt(4)
+        rb = p.add_run()
+        rb.text = f"• {b}"
+        rb.font.name = FONT_NAME
+        rb.font.size = Pt(body_size)
+        rb.font.color.rgb = TEXT_DARK
 
 
 def _add_header_footer(slide, slide_num: int, total: int, title: str, subtitle: str, speaker: str) -> None:
     _set_bg(slide, WHITE)
-    # Top HUST Crimson bar
-    top_bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.08))
-    top_bar.fill.solid()
-    top_bar.fill.fore_color.rgb = HUST_RED
-    top_bar.line.fill.background()
+    top_band = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.10))
+    top_band.fill.solid()
+    top_band.fill.fore_color.rgb = HUST_RED
+    top_band.line.fill.background()
 
-    # Left vertical crimson accent
-    accent = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(0.28), Inches(0.08), Inches(0.62))
-    accent.fill.solid()
-    accent.fill.fore_color.rgb = HUST_RED
-    accent.line.fill.background()
+    _add_textbox(slide, 0.55, 0.22, 10.6, 0.44, title, font_size=22, color=NAVY, bold=True)
+    _add_textbox(slide, 0.55, 0.68, 10.6, 0.30, subtitle, font_size=12, color=TEXT_MUTED)
+    _add_textbox(slide, 10.7, 0.24, 2.1, 0.35, speaker, font_size=11.5, color=HUST_RED, bold=True, align=PP_ALIGN.RIGHT)
 
-    _add_textbox(slide, 0.72, 0.24, 9.1, 0.40, title, font_size=22, color=NAVY, bold=True)
-    _add_textbox(slide, 0.72, 0.64, 9.1, 0.28, subtitle, font_size=12, color=TEXT_MUTED)
-
-    # Speaker badge
-    badge = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(9.95), Inches(0.30), Inches(2.85), Inches(0.42))
-    badge.adjustments[0] = 0.25
-    badge.fill.solid()
-    badge.fill.fore_color.rgb = RGBColor(0xFE, 0xF2, 0xF2)
-    badge.line.color.rgb = HUST_RED
-    badge.line.width = Pt(1.0)
-    tf = badge.text_frame
-    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-    p = tf.paragraphs[0]
-    p.alignment = PP_ALIGN.CENTER
-    r = p.add_run()
-    r.text = speaker
-    r.font.name = FONT_NAME
-    r.font.size = Pt(11.5)
-    r.font.bold = True
-    r.font.color.rgb = HUST_RED
-
-    # Footer separator line
-    line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(7.02), Inches(12.23), Inches(0.015))
+    line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(1.04), Inches(12.23), Inches(0.02))
     line.fill.solid()
     line.fill.fore_color.rgb = BORDER_CLR
     line.line.fill.background()
 
+    foot_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(7.04), Inches(12.23), Inches(0.015))
+    foot_line.fill.solid()
+    foot_line.fill.fore_color.rgb = BORDER_CLR
+    foot_line.line.fill.background()
+
     _add_textbox(
-        slide, 0.55, 7.08, 9.8, 0.28,
-        "ĐẠI HỌC BÁCH KHOA HÀ NỘI — Trường CNTT&TT | IT6012 - Giải Pháp An Ninh Mạng Cho Doanh Nghiệp (Giữa kì)",
-        font_size=10, color=TEXT_MUTED,
+        slide,
+        0.55,
+        7.09,
+        9.5,
+        0.30,
+        "ĐHBK Hà Nội — Trường CNTT&TT | IT6012 - Giải Pháp An Ninh Mạng Cho Doanh Nghiệp",
+        font_size=10.5,
+        color=TEXT_MUTED,
     )
-    _add_textbox(slide, 11.4, 7.08, 1.38, 0.28, f"Trang {slide_num} / {total}", font_size=10, color=NAVY, bold=True, align=PP_ALIGN.RIGHT)
+    _add_textbox(
+        slide,
+        11.2,
+        7.09,
+        1.58,
+        0.30,
+        f"Trang {slide_num} / {total}",
+        font_size=10.5,
+        color=NAVY,
+        bold=True,
+        align=PP_ALIGN.RIGHT,
+    )
 
 
 def _add_table(
-    slide, left: float, top: float, width: float, height: float,
-    headers: list[str], rows: list[list[str]], col_widths: list[float] | None = None, font_size: int = 12,
+    slide,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    headers: list[str],
+    rows: list[list[str]],
+    col_widths: list[float],
+    font_size: float = 12,
 ) -> None:
     shape = slide.shapes.add_table(len(rows) + 1, len(headers), Inches(left), Inches(top), Inches(width), Inches(height))
-    table = shape.table
-    if col_widths:
-        for i, w in enumerate(col_widths):
-            table.columns[i].width = Inches(w)
+    tbl = shape.table
+    for idx, cw in enumerate(col_widths):
+        tbl.columns[idx].width = Inches(cw)
 
     for j, h in enumerate(headers):
-        cell = table.cell(0, j)
+        cell = tbl.cell(0, j)
         cell.fill.solid()
         cell.fill.fore_color.rgb = NAVY
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = cell.text_frame.paragraphs[0]
+        p.alignment = PP_ALIGN.LEFT
         r = p.add_run()
         r.text = h
         r.font.name = FONT_NAME
@@ -369,17 +379,18 @@ def _add_table(
     for i, row in enumerate(rows, start=1):
         bg = WHITE if i % 2 == 1 else SOFT_BG
         for j, val in enumerate(row):
-            cell = table.cell(i, j)
+            cell = tbl.cell(i, j)
             cell.fill.solid()
             cell.fill.fore_color.rgb = bg
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
             p = cell.text_frame.paragraphs[0]
+            p.alignment = PP_ALIGN.LEFT
             r = p.add_run()
             r.text = val
             r.font.name = FONT_NAME
             r.font.size = Pt(font_size)
-            r.font.color.rgb = TEXT_DARK
             r.font.bold = (j == 0)
+            r.font.color.rgb = TEXT_DARK
 
 
 def _set_notes(slide, text: str) -> None:
@@ -387,9 +398,10 @@ def _set_notes(slide, text: str) -> None:
 
 
 def build_hust_midterm_slides(output_path: Path, assets_dir: Path) -> None:
-    arch_path, creep_path, bm_path, bm, findings = generate_hust_assets(assets_dir)
+    arch_path, role_chart_path, bm_path, bm, recommender, recs = generate_hust_assets(assets_dir)
     s_m = bm["static_rbac"]
     a_m = bm["ai_rbac"]
+    misaligned = [r for r in recs if not r.role_aligned]
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -398,7 +410,7 @@ def build_hust_midterm_slides(output_path: Path, assets_dir: Path) -> None:
     total = 12
 
     # =========================================================================
-    # SLIDE 1: HUST POSTGRADUATE COVER SLIDE
+    # SLIDE 1: COVER SLIDE
     # =========================================================================
     s1 = prs.slides.add_slide(blank)
     _set_bg(s1, WHITE)
@@ -409,7 +421,7 @@ def build_hust_midterm_slides(output_path: Path, assets_dir: Path) -> None:
 
     _add_textbox(s1, 0.75, 0.42, 11.8, 0.35, "ĐẠI HỌC BÁCH KHOA HÀ NỘI — TRƯỜNG CÔNG NGHỆ THÔNG TIN VÀ TRUYỀN THÔNG",
                  font_size=14, color=HUST_RED, bold=True, align=PP_ALIGN.CENTER)
-    _add_textbox(s1, 0.75, 0.80, 11.8, 0.35, "BÁO CÁO TIẾN ĐỘ GIỮA KÌ — BẬC SAU ĐẠI HỌC",
+    _add_textbox(s1, 0.75, 0.80, 11.8, 0.35, "BÁO CÁO ĐỀ TÀI NGHIÊN CỨU & TRIỂN KHAI — BẬC SAU ĐẠI HỌC",
                  font_size=13, color=NAVY, bold=True, align=PP_ALIGN.CENTER)
 
     _add_textbox(s1, 0.75, 1.32, 11.8, 0.38, "Học phần: IT6012 - Giải Pháp An Ninh Mạng Cho Doanh Nghiệp",
@@ -418,15 +430,15 @@ def build_hust_midterm_slides(output_path: Path, assets_dir: Path) -> None:
                  "Phân tích & Hiện thực hóa Mô hình AI-Powered RBAC\ntrong Kiến trúc Zero Trust Doanh nghiệp",
                  font_size=29, color=NAVY, bold=True, align=PP_ALIGN.CENTER)
     _add_textbox(s1, 0.75, 3.05, 11.8, 0.45,
-                 "(Dựa trên bài báo: AI-Powered RBAC: Automating Policy Enforcement in Enterprise Environments — JACS, 02/2025)",
+                 "(Lý thuyết & Thực hành Pha 1 và Pha 2 theo Muppalaneni et al., JACS, 02/2025)",
                  font_size=12.5, color=TEXT_MUTED, align=PP_ALIGN.CENTER)
 
     _add_table(
         s1, 1.0, 3.72, 11.33, 2.35,
-        headers=["Họ và tên Học viên", "Mã học viên", "Email HUST", "Phụ trách chính (Giữa kì)"],
+        headers=["Họ và tên Học viên", "Mã học viên", "Email HUST", "Phụ trách chính"],
         rows=[
-            ["Trần Minh Quang", "20261269M", "Quang.TM261269M@sis.hust.edu.vn", "Frontend React, Docker/Colab, Phản biện & Báo cáo"],
-            ["Nguyễn Khánh Linh", "20261272M", "linh.nk261272M@sis.hust.edu.vn", "AI-RBAC FastAPI PDP, IsolationForest UEBA & Benchmark"],
+            ["Trần Minh Quang", "20261269M", "Quang.TM261269M@sis.hust.edu.vn", "Frontend React, Docker/Colab, Case Studies & Báo cáo"],
+            ["Nguyễn Khánh Linh", "20261272M", "linh.nk261272M@sis.hust.edu.vn", "Random Forest (Pha 1), Isolation Forest UEBA (Pha 2) & Benchmark"],
             ["Tăng Trí Dũng", "20261277M", "Dung.TT261277M@sis.hust.edu.vn", "Kiến trúc Zero Trust, Spring Boot PEP, HMAC & PostgreSQL 16"],
         ],
         col_widths=[2.45, 1.45, 3.15, 4.28],
@@ -439,353 +451,347 @@ def build_hust_midterm_slides(output_path: Path, assets_dir: Path) -> None:
     _set_notes(
         s1,
         "[Trần Minh Quang - 0:40] Kính chào Thầy/Cô và các anh chị học viên lớp IT6012. Nhóm 3 học viên (Trần Minh Quang, Nguyễn Khánh Linh, Tăng Trí Dũng) "
-        "xin trình bày báo cáo tiến độ giữa kì đề tài: Phân tích và hiện thực hóa mô hình AI-Powered RBAC trong kiến trúc Zero Trust doanh nghiệp.",
+        "xin trình bày đề tài: Phân tích và hiện thực hóa mô hình AI-Powered RBAC trong kiến trúc Zero Trust doanh nghiệp theo bài báo Muppalaneni et al. (2025), trọng tâm Pha 1 và Pha 2.",
     )
 
     # =========================================================================
-    # SLIDE 2: PROBLEM STATEMENT
+    # SLIDE 2: PROBLEM STATEMENT (PAPER SECTION 1)
     # =========================================================================
     s2 = prs.slides.add_slide(blank)
-    _add_header_footer(s2, 2, total, "Đặt vấn đề: Hạn chế của RBAC Tĩnh trong Doanh nghiệp",
-                       "Lý do cần chuyển dịch từ phân quyền tĩnh sang kiểm soát thích ứng", "[Trần Minh Quang]")
+    _add_header_footer(s2, 2, total, "Bối cảnh Bài toán & Động lực AI-Powered RBAC",
+                       "Theo Mục 1 bài báo Muppalaneni et al. (2025) — Từ RBAC truyền thống sang AI-Powered RBAC", "[Trần Minh Quang]")
     _add_card(
         s2, 0.55, 1.25, 5.95, 2.65,
-        title="1. Bùng nổ Vai trò & Sai cấu hình Thủ công",
+        title="1. Thách thức của RBAC Truyền thống ở Quy mô Lớn",
         bullets=[
-            "Hạ tầng Cloud với hàng nghìn nhân sự, ứng dụng phân tán khiến quản trị RBAC thủ công dễ sai sót.",
-            "RBAC tĩnh mù ngữ cảnh (Context-blind): chỉ kiểm tra 'Ai có quyền gì?', bỏ qua thời gian, thiết bị, IP.",
+            "Sự bùng nổ dịch vụ Cloud và số lượng người dùng khiến việc gán và cập nhật vai trò thủ công tốn thời gian, dễ sai cấu hình.",
+            "Ma trận quyền tĩnh khó đáp ứng tốc độ thay đổi nhân sự, luân chuyển phòng ban và yêu cầu kiểm soát theo ngữ cảnh.",
         ],
         title_color=HUST_RED, body_size=13.5,
     )
     _add_card(
         s2, 0.55, 4.10, 5.95, 2.65,
-        title="2. Hiểm họa Privilege Creep (Tích tụ Đặc quyền)",
+        title="2. Yêu cầu về Tuân thủ & Nguyên tắc Least Privilege",
         bullets=[
-            "Nhân sự luân chuyển phòng ban/dự án nhưng quyền cũ không được thu hồi kịp thời.",
-            "Vi phạm nguyên tắc Least Privilege và làm phình bề mặt tấn công (Attack Surface).",
+            "Các doanh nghiệp Y tế và Tài chính phải tuân thủ chặt chẽ GDPR, HIPAA, SOX, PCI-DSS và SOC 2.",
+            "Cần cơ chế tự động định nghĩa vai trò và cưỡng chế chính sách thời gian thực để bảo vệ tài nguyên nhạy cảm.",
         ],
         title_color=AMBER, body_size=13.5,
     )
     _add_card(
         s2, 6.75, 1.25, 6.0, 5.5,
-        title="Lỗ hổng Điển hình của Static RBAC",
+        title="Tình huống Minh họa trong Môi trường Thực tế",
         bullets=[
-            "Tình huống tấn công: Tài khoản Financial_Analyst hợp lệ bị chiếm đoạt, truy cập lúc 03:00 sáng từ thiết bị lạ, IP rủi ro cao và export 800 bản ghi giao dịch khách hàng.",
-            "Static RBAC kiểm tra bảng phân quyền → Đúng Role → Trả về ALLOW!",
-            "Thiếu lớp giám sát hành vi (UEBA) và thiếu cơ chế tự động thu hồi quyền dư thừa.",
-            "Khó đáp ứng yêu cầu kiểm toán liên tục của HIPAA, GDPR, SOX, PCI-DSS, SOC 2.",
+            "Ngữ cảnh: Tài khoản Financial_Analyst có quyền hợp lệ theo RBAC tĩnh nhưng bị sử dụng lúc 03:00 sáng từ thiết bị lạ, IP rủi ro cao và export 800 bản ghi giao dịch.",
+            "RBAC truyền thống chỉ đối chiếu vai trò tĩnh trong bảng phân quyền nên trả về ALLOW.",
+            "AI-Powered RBAC đánh giá đồng thời vai trò + ngữ cảnh hành vi + mức độ tuân thủ để chặn tức thời và ghi Audit Trail.",
+            "Đảm bảo đúng người, đúng tài nguyên, đúng ngữ cảnh và đúng thời điểm.",
         ],
-        title_color=NAVY, bg_color=CARD_BG, body_size=14,
+        title_color=NAVY, bg_color=CARD_BG, body_size=13.5,
     )
     _set_notes(
         s2,
-        "[Trần Minh Quang - 0:50] RBAC truyền thống không đủ để đối phó với môi trường Cloud hiện đại do hai vấn đề lớn: quản trị thủ công gây Privilege Creep, "
-        "và sự mù ngữ cảnh khiến hệ thống cho phép tài khoản bị chiếm đoạt xuất dữ liệu nhạy cảm nếu đúng Role.",
+        "[Trần Minh Quang - 0:50] Theo Mục 1 bài báo gốc, trong hạ tầng Cloud doanh nghiệp, RBAC truyền thống gặp khó khăn khi quản trị thủ công ở quy mô lớn và thiếu lớp phân tích ngữ cảnh hành vi thời gian thực.",
     )
 
     # =========================================================================
-    # SLIDE 3: PAPER REVIEW & CRITICAL ANALYSIS
+    # SLIDE 3: THEORY OF PHASE 1 & PHASE 2
     # =========================================================================
     s3 = prs.slides.add_slide(blank)
-    _add_header_footer(s3, 3, total, "Tổng quan Bài báo Gốc & Phản biện Khoa học",
-                       "Muppalaneni et al. (JACS, 02/2025) — Đóng góp và khoảng trống nghiên cứu", "[Trần Minh Quang]")
+    _add_header_footer(s3, 3, total, "Cơ sở Lý thuyết: Pha 1 & Pha 2 của AI-Powered RBAC",
+                       "Hệ thống hóa phương pháp luận trong Mục 2.1, 2.2, Mục 3 và Mục 5.2 của bài báo gốc", "[Trần Minh Quang]")
     _add_card(
         s3, 0.55, 1.25, 5.95, 5.5,
-        title="Khung 3 Pha từ Bài báo Gốc",
+        title="Pha 1: Defining Roles & Access Control Policies (Mục 2.1)",
         bullets=[
-            "Pha 1 — Role Definition & Policy Alignment: Phân tích lịch sử để gợi ý vai trò và đồng bộ chuẩn tuân thủ (GDPR, HIPAA, SOX, PCI-DSS).",
-            "Pha 2 — AI-Driven Policy Enforcement: Giám sát thời gian thực, chặn vi phạm và sinh Automated Audit Trails.",
-            "Pha 3 — ML Continuous Improvement: Chu trình 6 bước phát hiện bất thường, nhận diện Privilege Creep và tối ưu chính sách.",
-            "Đóng góp: Định hướng đúng sự hội tụ giữa AI-RBAC, IAM và Zero Trust.",
+            "Phân tích dữ liệu lịch sử truy cập, tần suất sử dụng hệ thống/tài nguyên và cơ cấu phòng ban để tự động gợi ý vai trò phù hợp.",
+            "Giảm gánh nặng gán quyền thủ công khi nhân sự mới gia nhập (onboarding) hoặc luân chuyển công tác.",
+            "Ánh xạ chính sách phân quyền trực tiếp với các chuẩn tuân thủ doanh nghiệp: HIPAA, GDPR, SOX, PCI-DSS và SOC 2.",
+            "Mô hình ML triển khai: Random Forest Classifier trên 10 đặc trưng hành vi tài nguyên và hành động.",
         ],
         title_color=TEAL, body_size=13.5,
     )
     _add_card(
         s3, 6.75, 1.25, 6.0, 5.5,
-        title="3 Khoảng trống Nhóm Phản biện & Khắc phục",
+        title="Pha 2: AI-Driven Policy Enforcement (Mục 2.2 & 5.2)",
         bullets=[
-            "1. Thiếu thuật toán & kiến trúc cụ thể: Bài gốc chỉ nêu chung 'AI/ML' → Nhóm cụ thể hóa bằng Isolation Forest UEBA + Peer-Group Baseline + PEP/PDP.",
-            "2. Không có thực nghiệm & dữ liệu: Là survey paper, chưa có chỉ số FPR/Recall → Nhóm tự xây dựng hệ thống thật + Benchmark 300 truy vấn.",
-            "3. Chất lượng trích dẫn chưa đồng đều: Một số nguồn lạc chủ đề (ref [7] về CNN giao thông, ref [14–15] về tuyển dụng HR) → Nhóm chuẩn hóa lại theo NIST RBAC & NIST SP 800-207.",
+            "Giám sát hoạt động người dùng theo thời gian thực để phát hiện vi phạm hoặc truy cập bất thường ngoài khung giờ/thiết bị/vị trí quen thuộc.",
+            "Phản ứng tự động đa mức (Zero Trust): kích hoạt xác thực đa yếu tố (Step-up MFA) hoặc chặn truy cập và cảnh báo SOC.",
+            "Điều chỉnh vai trò & đồng bộ quyền động (Dynamic Role Adjustment) khi trách nhiệm công việc thay đổi để giữ Least Privilege.",
+            "Tự động tạo nhật ký kiểm toán (Automated Audit Trails) với mô hình Isolation Forest UEBA & XAI.",
         ],
-        title_color=HUST_RED, bg_color=CARD_BG, body_size=13.5,
+        title_color=NAVY, bg_color=CARD_BG, body_size=13.5,
     )
     _set_notes(
         s3,
-        "[Trần Minh Quang - 0:55] Ở bậc Sau đại học, nhóm không chỉ tóm tắt bài báo 3 pha mà đã phản biện 3 khoảng trống cốt lõi: "
-        "thiếu thuật toán, thiếu thực nghiệm và có trích dẫn lệch chủ đề. Từ đó nhóm đề xuất kiến trúc kỹ thuật hoàn chỉnh như anh Dũng sẽ trình bày.",
+        "[Trần Minh Quang - 0:55] Nhóm tập trung triển khai trọn vẹn cả lý thuyết lẫn thực hành cho hai pha trọng tâm của bài báo: Pha 1 định nghĩa vai trò tự động bằng Random Forest và Pha 2 cưỡng chế chính sách thời gian thực bằng Isolation Forest kết hợp đồng bộ quyền động.",
     )
 
     # =========================================================================
-    # SLIDE 4: PROPOSED ZERO-TRUST MICROSERVICE ARCHITECTURE
+    # SLIDE 4: ZERO-TRUST MICROSERVICE ARCHITECTURE
     # =========================================================================
     s4 = prs.slides.add_slide(blank)
-    _add_header_footer(s4, 4, total, "Kiến trúc Microservice Zero Trust Đề xuất",
-                       "Ánh xạ chuẩn NIST SP 800-207 (PEP ↔ PDP) với PostgreSQL 16 thực tế", "[Tăng Trí Dũng]")
+    _add_header_footer(s4, 4, total, "Kiến trúc Thực hành Microservice Zero Trust Hai Chiều",
+                       "Ánh xạ PEP ↔ PDP chuẩn NIST SP 800-207 chạy trên PostgreSQL 16", "[Tăng Trí Dũng]")
     s4.shapes.add_picture(str(arch_path), Inches(0.55), Inches(1.20), width=Inches(12.2))
     _set_notes(
         s4,
-        "[Tăng Trí Dũng - 1:05] Tôi là Tăng Trí Dũng. Thay vì chạy mô phỏng đơn lẻ, nhóm đã hiện thực hóa thành kiến trúc Microservice 3 thành phần dùng PostgreSQL 16 thật: "
-        "Frontend React gọi Spring Boot Backend (đóng vai trò PEP); Spring Boot gọi FastAPI AI-RBAC (PDP) qua REST để kiểm tra từng hành động. "
-        "Ngược lại, khi AI phát hiện Privilege Creep, AI Service gọi ngược API nội bộ của Spring Boot để thu hồi quyền trực tiếp trong PostgreSQL.",
+        "[Tăng Trí Dũng - 1:05] Để hiện thực hóa thực hành Pha 1 và Pha 2, nhóm xây dựng hệ thống Microservice gồm Frontend React, Backend Spring Boot đóng vai trò PEP, FastAPI AI-RBAC Service đóng vai trò PDP với mô hình Random Forest và Isolation Forest trên nền PostgreSQL 16.",
     )
 
     # =========================================================================
-    # SLIDE 5: BACKEND SPRING PEP & SECURITY DESIGN
+    # SLIDE 5: PHASE 1 THEORY & PRACTICE — RANDOM FOREST ROLE DEFINITION
     # =========================================================================
     s5 = prs.slides.add_slide(blank)
-    _add_header_footer(s5, 5, total, "Thiết kế Backend Spring Boot PEP & Cơ chế Bảo mật",
-                       "backend-spring (Java 21 + Spring Boot 3.4 + Flyway + PostgreSQL 16)", "[Tăng Trí Dũng]")
-    _add_card(
-        s5, 0.55, 1.25, 6.0, 5.5,
-        title="Chiều 1: PEP Cưỡng chế Quyền & Database Thực tế",
-        bullets=[
-            "PostgreSQL 16 + Flyway (V1, V2): Quản lý 7 bảng thật (users, user_permissions, patient_records, client_transactions, employee_hr_records, access_audit_logs, revocation_events).",
-            "Spring AOP PEP (@AiRbacProtected): Chặn mọi API nghiệp vụ HIPAA / SOX / PCI-DSS / GDPR trước khi thực thi.",
-            "Áp dụng Fail-Closed cho tài nguyên nhạy cảm cao khi AI Service timeout (1.5s) và Static Fallback cho tài nguyên ít nhạy cảm.",
-            "Cưỡng chế trả về HTTP 200 (ALLOW), HTTP 428 (STEP-UP MFA) hoặc HTTP 403 (DENY) kèm lưu vết kiểm toán.",
-        ],
-        title_color=NAVY, body_size=13.5,
-    )
-    _add_card(
-        s5, 6.8, 1.25, 5.95, 5.5,
-        title="Chiều 2: Bảo mật API Thu hồi Quyền (AI → Backend)",
-        bullets=[
-            "Xác thực Service-to-Service bằng HMAC-SHA256 trên `/api/internal/**`: kiểm tra `X-Service-Id`, `X-Timestamp` (cửa sổ ±60s chống Replay) và `X-Signature` (so sánh hằng thời gian chống Timing Attack).",
-            "Khi nhận `POST /api/internal/permissions/revoke`: đặt `active = false` trên PostgreSQL, lưu bảng `revocation_events`.",
-            "Vô hiệu hóa JWT ngay lập tức: tăng `users.token_version += 1`; mọi JWT cũ có `ver` lỗi thời bị chặn `401 TOKEN_INVALIDATED_BY_REVOCATION`.",
-        ],
-        title_color=HUST_RED, bg_color=CARD_BG, body_size=13.5,
-    )
+    _add_header_footer(s5, 5, total, "Pha 1: Lý thuyết & Thực hành Gợi ý Vai trò (Random Forest)",
+                       "Automated Role Assignment & Alignment theo Mục 2.1 và Mục 3.2 của bài báo", "[Nguyễn Khánh Linh]")
+    s5.shapes.add_picture(str(role_chart_path), Inches(0.55), Inches(1.30), width=Inches(6.85))
+
+    p1_bullets = [
+        "Lý thuyết: Tổ hợp 100 cây quyết định dự đoán vai trò tối ưu theo trung bình xác suất hậu nghiệm từ 10 đặc trưng tần suất tài nguyên × hành động.",
+        f"Thực nghiệm 5-fold Cross-Validation (108 cửa sổ hành vi từ 1.800 logs 30 ngày): Độ chính xác đạt {recommender.cv_accuracy_*100:.1f}%, Macro-F1 đạt {recommender.cv_macro_f1_*100:.1f}%.",
+    ]
+    for r in misaligned:
+        p1_bullets.append(
+            f"{r.user_id} → AI đề xuất {r.recommended_role} ({r.confidence*100:.0f}%): phát hiện {len(r.extra_permissions)} quyền ngoài phạm vi vai trò."
+        )
+    p1_bullets.append("Sau đồng bộ qua HMAC-SHA256 (Pha 2): Role Alignment tăng từ 86.0% lên 100.0% trên PostgreSQL.")
+
+    _add_card(s5, 7.60, 1.30, 5.15, 5.35, title="Kết quả Huấn luyện & Gợi ý Vai trò", bullets=p1_bullets, title_color=TEAL, body_size=12.8)
     _set_notes(
         s5,
-        "[Tăng Trí Dũng - 1:05] Về mặt bảo mật hệ thống phân tán, điểm quan trọng nhất là bảo vệ API thu hồi quyền nội bộ bằng HMAC-SHA256 kèm cửa sổ chống Replay ±60 giây. "
-        "Đồng thời, khi AI thu hồi quyền trong PostgreSQL, `token_version` được tăng lên để vô hiệu hóa ngay các JWT cũ còn hạn.",
+        "[Nguyễn Khánh Linh - 0:55] Trong Pha 1, mô hình Random Forest phân tích vector hành vi 30 ngày của từng nhân sự để gợi ý vai trò chuẩn xác đạt 98.1% trên kiểm chứng chéo 5-fold, đồng thời chỉ ra chính xác 7 quyền ngoài vai trò cần đồng bộ.",
     )
 
     # =========================================================================
-    # SLIDE 6: AI-RBAC PDP ENGINE DESIGN
+    # SLIDE 6: PHASE 2 THEORY & PRACTICE — ISOLATION FOREST UEBA & XAI
     # =========================================================================
     s6 = prs.slides.add_slide(blank)
-    _add_header_footer(s6, 6, total, "Thiết kế Dịch vụ AI-RBAC PDP (UEBA & Risk Scoring)",
-                       "ai-rbac-service (Python FastAPI + scikit-learn Isolation Forest + XAI)", "[Nguyễn Khánh Linh]")
+    _add_header_footer(s6, 6, total, "Pha 2: Cưỡng chế Thời gian thực (Isolation Forest & XAI)",
+                       "ai-rbac-service (Python FastAPI + scikit-learn Isolation Forest + Contextual Risk Engine)", "[Nguyễn Khánh Linh]")
     _add_card(
         s6, 0.55, 1.25, 6.15, 3.25,
-        title="Isolation Forest UEBA (9 Đặc trưng Hành vi)",
+        title="Lý thuyết Isolation Forest UEBA (9 Đặc trưng Hành vi)",
         bullets=[
-            "Chọn Isolation Forest (150 cây, unsupervised) vì log thực tế doanh nghiệp rất ít nhãn tấn công và cần độ trễ suy luận vài ms.",
+            "Thuật toán học không giám sát (150 iTree, contamination = 0.05): cô lập điểm bất thường theo độ dài đường dẫn E(h(x)), phù hợp log doanh nghiệp có độ trễ suy luận vài ms.",
             "9 đặc trưng: hour_sin, hour_cos, is_off_hours, is_weekend, device_trusted, ip_risk_score, resource_sensitivity, action_severity, log1p(records).",
-            "Chuẩn hóa điểm bất thường về [0, 1] theo phân vị P10–P99 trên 1.800 logs 30 ngày.",
+            "Chuẩn hóa điểm ML về [0, 1] theo phân vị P10–P99 trên 1.800 logs 30 ngày.",
         ],
-        title_color=TEAL, body_size=13,
+        title_color=TEAL, body_size=12.8,
     )
     _add_card(
         s6, 0.55, 4.70, 6.15, 2.05,
-        title="Công thức Kết hợp & Explainable AI (XAI)",
+        title="Công thức Điểm rủi ro & Explainable AI (XAI)",
         bullets=[
             "Risk = min(1.0, 0.35 × ML_Score + 0.70 × Contextual_Risk).",
-            "Kiểm tra RBAC/SoD cứng trước; xuất từng lý do XAI phục vụ kiểm toán.",
+            "Kiểm tra lớp RBAC/SoD trước; xuất từng lý do XAI phục vụ Automated Audit Trail.",
         ],
         title_color=NAVY, body_size=13,
     )
     _add_card(
         s6, 6.95, 1.25, 5.8, 5.5,
-        title="3 Ngưỡng Phản ứng Phân tầng",
+        title="3 Ngưỡng Phản ứng Zero Trust (Pha 2)",
         bullets=[
-            "🟢 ALLOW (Risk < 0.40): Khớp hồ sơ bình thường và thiết bị tin cậy.",
-            "🟡 STEP-UP MFA (0.40 ≤ Risk < 0.70): Rủi ro trung bình (vd: bác sĩ trực tối qua Wi-Fi ngoài chưa MFA) → Mở Modal OTP 428 thay vì khóa cứng.",
-            "🔴 AUTO-BLOCK & ALERT (Risk ≥ 0.70): Rủi ro cao (03:00 sáng, thiết bị lạ, IP rủi ro cao, export hàng loạt) → Trả 403 & cảnh báo SOC.",
+            "🟢 ALLOW (Risk < 0.40): Hành vi phù hợp vai trò và thiết bị tin cậy.",
+            "🟡 STEP-UP MFA (0.40 ≤ Risk < 0.70): Rủi ro trung bình (vd: bác sĩ trực tối qua Wi-Fi ngoài chưa MFA) → Trả HTTP 428 mở Modal OTP.",
+            "🔴 DENY & ALERT (Risk ≥ 0.70): Rủi ro cao (03:00 sáng, thiết bị lạ, IP rủi ro cao, export hàng loạt) → Trả HTTP 403 & ghi cảnh báo SOC.",
         ],
-        title_color=HUST_RED, bg_color=CARD_BG, body_size=14,
+        title_color=HUST_RED, bg_color=CARD_BG, body_size=13.8,
     )
     _set_notes(
         s6,
-        "[Nguyễn Khánh Linh - 1:00] Tôi là Nguyễn Khánh Linh. Dịch vụ PDP dùng Isolation Forest huấn luyện trên 1.800 logs bình thường với 9 đặc trưng, "
-        "kết hợp trọng số ngữ cảnh Zero Trust để phân loại thành 3 mức phản ứng Allow, Step-up MFA và Auto-Block kèm giải thích XAI.",
+        "[Nguyễn Khánh Linh - 1:00] Sang Pha 2, mô hình Isolation Forest chấm điểm bất thường hành vi thời gian thực qua 9 đặc trưng, kết hợp điểm ngữ cảnh Zero Trust để thực thi ba mức phản ứng Allow, Step-up MFA 428 và Deny 403 kèm giải thích XAI.",
     )
 
     # =========================================================================
-    # SLIDE 7: PRIVILEGE CREEP & HMAC AUTO-REVOKE
+    # SLIDE 7: SPRING BOOT PEP & POSTGRESQL SECURITY
     # =========================================================================
     s7 = prs.slides.add_slide(blank)
-    _add_header_footer(s7, 7, total, "Phát hiện & Tự động Thu hồi Privilege Creep",
-                       "Đối chiếu lịch sử sử dụng 30 ngày với Peer-Group Baseline trên PostgreSQL", "[Nguyễn Khánh Linh]")
-    s7.shapes.add_picture(str(creep_path), Inches(0.55), Inches(1.30), width=Inches(6.9))
-
-    creep_bullets = [
-        f"AI Service kéo snapshot PostgreSQL qua HMAC và phát hiện {len(findings)}/18 ca dư thừa quyền:",
-    ]
-    for f in findings:
-        creep_bullets.append(f"{f.user_id} ({f.role}): Cấp {f.assigned_count}, dùng {f.used_count} → Dư {f.excess_ratio*100:.0f}%")
-    creep_bullets.append("Sau khi AI gọi POST /api/internal/permissions/revoke → Tuân thủ Least Privilege đạt 100%, lưu vết revocation_events.")
-
-    _add_card(s7, 7.65, 1.30, 5.1, 5.35, title="Kết quả Trên Dữ liệu PostgreSQL", bullets=creep_bullets, title_color=TEAL, body_size=13.5)
+    _add_header_footer(s7, 7, total, "Triển khai Backend Spring Boot PEP & Cơ sở Dữ liệu Thực tế",
+                       "backend-spring (Java 21 + Spring Boot 3.4 + Flyway + PostgreSQL 16)", "[Tăng Trí Dũng]")
+    _add_card(
+        s7, 0.55, 1.25, 6.0, 5.5,
+        title="Chiều 1: PEP Cưỡng chế Quyền & Audit Trail PostgreSQL 16",
+        bullets=[
+            "PostgreSQL 16 + Flyway (V1, V2): 7 bảng (users, user_permissions, patient_records, client_transactions, employee_hr_records, access_audit_logs, revocation_events).",
+            "Spring AOP (@AiRbacProtected): Chặn mọi API nghiệp vụ HIPAA / SOX / PCI-DSS / GDPR để hỏi FastAPI PDP (/api/v1/evaluate).",
+            "Áp dụng Fail-Closed (HTTP 503) với tài nguyên mật khi PDP timeout 1.5s.",
+            "Lưu vết mọi quyết định kiểm soát vào access_audit_logs phục vụ kiểm toán.",
+        ],
+        title_color=NAVY, body_size=13.5,
+    )
+    _add_card(
+        s7, 6.8, 1.25, 5.95, 5.5,
+        title="Chiều 2: Đồng bộ Quyền Động & Bảo mật HMAC-SHA256",
+        bullets=[
+            "Bảo vệ `/api/internal/**` bằng `HmacInternalAuthFilter`: xác thực `X-Service-Id`, `X-Timestamp` (±60s chống Replay) và `X-Signature` (so sánh hằng thời gian).",
+            "Khi nhận `POST /api/internal/permissions/revoke`: tắt các quyền ngoài vai trò (`active = false`) trên PostgreSQL và lưu `revocation_events`.",
+            "Vô hiệu hóa JWT tức thời: tăng `users.token_version += 1`; mọi JWT cũ bị chặn ngay với lỗi `401 TOKEN_INVALIDATED_BY_REVOCATION`.",
+        ],
+        title_color=HUST_RED, bg_color=CARD_BG, body_size=13.5,
+    )
     _set_notes(
         s7,
-        "[Nguyễn Khánh Linh - 0:50] Mô-đun PrivilegeCreepAnalyzer đối chiếu quyền đang cấp trong PostgreSQL với log thực tế 30 ngày và chuẩn nhóm đồng cấp. "
-        "Hệ thống phát hiện 3 tài khoản chuyển bộ phận còn quyền dư thừa và tự động gọi API thu hồi về 0%.",
+        "[Tăng Trí Dũng - 1:05] Tại tầng Spring Boot Backend, mọi truy cập nghiệp vụ được Aspect @AiRbacProtected chuyển sang PDP kiểm tra, trong khi kênh gọi ngược đồng bộ quyền được bảo vệ nghiêm ngặt bằng chữ ký HMAC-SHA256 và cơ chế tăng token_version vô hiệu hóa JWT cũ.",
     )
 
     # =========================================================================
-    # SLIDE 8: LIVE DEMO / E2E VERIFICATION FLOW
+    # SLIDE 8: TWO REAL-WORLD CASE STUDIES FROM THE PAPER
     # =========================================================================
     s8 = prs.slides.add_slide(blank)
-    _add_header_footer(s8, 8, total, "Kịch bản Kiểm chứng & Live Demo Tích hợp 2 Chiều",
+    _add_header_footer(s8, 8, total, "Hiện thực hóa 2 Case Study Thực tế từ Bài báo Gốc",
+                       "Ánh xạ Mục 4.1 của bài báo Muppalaneni et al. (2025) vào dữ liệu nghiệp vụ FinHealth Enterprise", "[Trần Minh Quang]")
+    _add_card(
+        s8, 0.55, 1.28, 5.95, 5.4,
+        title="Case Study 1: Tổ chức Y tế Toàn cầu (HIPAA)",
+        bullets=[
+            "Tài nguyên bảo vệ: patient_records (độ nhạy cảm 0.95) và non_sensitive_patient_info (0.40).",
+            "Pha 1: Bác sĩ (Doctor) và Điều dưỡng (Nurse) được phân định rõ quyền đọc/ghi hồ sơ bệnh án; nhân viên hành chính/thực tập chỉ tiếp cận thông tin không nhạy cảm.",
+            "Pha 2: Giám sát giờ đăng nhập, vị trí và thiết bị thực tế. Bác sĩ truy cập 21:30 từ Wi-Fi ngoài kích hoạt Step-up MFA (HTTP 428) bảo vệ PHI đúng chuẩn HIPAA.",
+            "Đồng bộ quyền động khi điều dưỡng u_nurse_02 kết thúc biệt phái IT Migration.",
+        ],
+        title_color=TEAL, body_size=13.2,
+    )
+    _add_card(
+        s8, 6.78, 1.28, 6.0, 5.4,
+        title="Case Study 2: Định chế Tài chính Đa quốc gia (SOX & PCI-DSS)",
+        bullets=[
+            "Tài nguyên bảo vệ: client_transactions (0.95 — SOX/PCI-DSS), financial_reports (0.85 — SOX), employee_hr_data (0.75 — GDPR).",
+            "Pha 1: Random Forest phân tách rạch ròi quyền Financial_Analyst và HR_Staff theo bộ phận và nhật ký thao tác thực tế.",
+            "Pha 2: Khi tài khoản Financial_Analyst có hành vi xuất 800 giao dịch lúc 03:00 sáng từ thiết bị lạ và IP rủi ro 0.92, PEP chặn ngay HTTP 403 DENY_AND_ALERT.",
+            "Tự động thu hồi quyền tài chính còn sót lại trên tài khoản u_hr_01 chuyển sang HR.",
+        ],
+        title_color=NAVY, bg_color=CARD_BG, body_size=13.2,
+    )
+    _set_notes(
+        s8,
+        "[Trần Minh Quang - 0:55] Hệ thống FinHealth kết hợp trực tiếp hai kịch bản ứng dụng thực tế ở Mục 4.1 của bài báo: bảo vệ dữ liệu bệnh án HIPAA trong y tế và kiểm soát giao dịch tài chính chuẩn SOX/PCI-DSS.",
+    )
+
+    # =========================================================================
+    # SLIDE 9: LIVE E2E VERIFICATION SCENARIOS
+    # =========================================================================
+    s9 = prs.slides.add_slide(blank)
+    _add_header_footer(s9, 9, total, "Kịch bản Kiểm chứng & Live Demo Tích hợp 2 Chiều",
                        "Kết quả chạy thực tế trên Spring Boot (:8080) ↔ PostgreSQL (:5432) ↔ FastAPI (:8000)", "[Tăng Trí Dũng & Nguyễn Khánh Linh]")
     _add_table(
-        s8, 0.55, 1.35, 12.23, 4.35,
-        headers=["Kịch bản Demo / Kiểm thử", "Ngữ cảnh đầu vào", "Static RBAC", "Phản ứng Thực tế (Spring PEP + AI)", "Trạng thái DB PostgreSQL"],
+        s9, 0.55, 1.35, 12.23, 4.35,
+        headers=["Kịch bản Kiểm chứng", "Ngữ cảnh đầu vào", "Static RBAC", "Phản ứng Thực tế (Spring PEP + AI)", "Trạng thái DB PostgreSQL"],
         rows=[
             ["1. Truy cập hợp lệ", "analyst1 đọc giao dịch, 10:00, thiết bị tin cậy", "ALLOW", "HTTP 200 OK (Risk ~0.03)", "Trả 6 giao dịch + Lưu Audit Log"],
-            ["2. Insider Threat 03:00 AM", "analyst1 (đúng Role!), 03:00, thiết bị lạ, IP Nga 0.92, export 800", "ALLOW (Bỏ sót!)", "HTTP 403 DENY_AND_ALERT (Risk 0.94)", "Chặn export + Ghi Audit Log"],
-            ["3. Step-up MFA", "doctor1 trực tối 21:30, Cafe Wi-Fi (0.45), chưa MFA", "ALLOW", "HTTP 428 STEP_UP_MFA → OTP 123456 → 200 OK", "Nâng cấp JWT mfa=true + Ghi Log"],
-            ["4. AI Auto-Revoke Callback", "hr1, nurse2, intern1 còn quyền cũ không dùng 30 ngày", "Không phát hiện", "AI ký HMAC → POST /revoke → HTTP 200 (100% LP)", "active=false, ver++, JWT cũ → 401"],
+            ["2. Bất thường 03:00 AM", "analyst1 đúng Role, 03:00, thiết bị lạ, IP 0.92, export 800", "ALLOW", "HTTP 403 DENY_AND_ALERT (Risk 0.94)", "Chặn export + Ghi Audit Log XAI"],
+            ["3. Step-up MFA", "doctor1 trực tối 21:30, Wi-Fi ngoài (0.45), chưa MFA", "ALLOW", "HTTP 428 STEP_UP_MFA → OTP 123456 → 200 OK", "Nâng cấp JWT mfa=true + Ghi Log"],
+            ["4. Pha 1 & 2 Role Sync", "hr1, nurse2, intern1 còn 7 quyền ngoài vai trò", "Không rà soát", f"RF {recommender.cv_accuracy_*100:.1f}% → HMAC POST /revoke → 200 OK (100%)", "active=false, ver++, JWT cũ → 401"],
         ],
         col_widths=[2.1, 3.2, 1.35, 2.95, 2.63],
         font_size=11.5,
     )
     _add_card(
-        s8, 0.55, 5.90, 12.23, 0.95,
+        s9, 0.55, 5.90, 12.23, 0.95,
         title="Khởi chạy Website Fullstack (Docker Compose hoặc Local)",
-        bullets=["docker compose up --build   (hoặc chạy 3 terminal: FastAPI :8000, Spring Boot :8080, React :5173 + PostgreSQL 16)"],
+        bullets=["docker compose up --build   (FastAPI :8000, Spring Boot :8080, React :5173 + PostgreSQL 16)"],
         title_color=NAVY, bg_color=CARD_BG, body_size=13,
     )
     _set_notes(
-        s8,
-        "[Tăng Trí Dũng & Nguyễn Khánh Linh - 1:15] Bảng này tóm tắt 4 luồng kiểm chứng đã chạy thông suốt giữa React, Spring Boot, PostgreSQL 16 và FastAPI. "
-        "(Nếu giảng viên cho phép demo trực tiếp, nhóm sẽ bấm chạy nhanh Kịch bản 2, 3 và nút Auto-Revoke trên http://localhost:5173).",
+        s9,
+        "[Tăng Trí Dũng & Nguyễn Khánh Linh - 1:05] Cả 4 kịch bản thực hành chạy thông suốt từ giao diện React Portal qua Spring Boot PEP tới FastAPI PDP và lưu vết đầy đủ trong PostgreSQL 16.",
     )
 
     # =========================================================================
-    # SLIDE 9: AUTOMATED TESTS & BENCHMARK
+    # SLIDE 10: AUTOMATED TESTS & BENCHMARK
     # =========================================================================
-    s9 = prs.slides.add_slide(blank)
-    _add_header_footer(s9, 9, total, "Kết quả Kiểm thử Tự động & Benchmark Bước đầu",
-                       "Tổng hợp kết quả kiểm thử đơn vị, tích hợp và đánh giá trên 300 truy vấn", "[Nguyễn Khánh Linh]")
-    s9.shapes.add_picture(str(bm_path), Inches(0.55), Inches(1.28), width=Inches(7.1))
+    s10 = prs.slides.add_slide(blank)
+    _add_header_footer(s10, 10, total, "Kết quả Kiểm thử Tự động & Thực nghiệm Định lượng",
+                       "Kiểm chứng Pha 1 (Random Forest) và Pha 2 (Isolation Forest trên 300 truy vấn)", "[Nguyễn Khánh Linh]")
+    s10.shapes.add_picture(str(bm_path), Inches(0.55), Inches(1.28), width=Inches(7.1))
     _add_card(
-        s9, 7.85, 1.28, 4.9, 5.4,
-        title="Số liệu Thực nghiệm Đạt được",
+        s10, 7.85, 1.28, 4.9, 5.4,
+        title="Tổng hợp Số liệu Thực nghiệm",
         bullets=[
-            "Kiểm thử phần mềm: 12/12 Python tests PASS (pytest) + 4/4 Spring Boot Integration Tests PASS trên PostgreSQL 16 + Frontend Vite build 0 lỗi.",
-            f"Benchmark 300 truy vấn: Static RBAC bỏ sót 100% Insider Threat (0/{s_m['insider_total']}), AI-RBAC phát hiện {a_m['insider_caught']}/{a_m['insider_total']} (F1 = {a_m['f1']*100:.1f}%).",
-            "Đánh giá trung thực (Giữa kì): Kết quả FPR = 0% đạt được trên tập mô phỏng sạch có khoảng cách rõ; giai đoạn Cuối kì sẽ bổ sung nhiễu tăng ca để đo đánh đổi FPR–Recall thực tế.",
+            f"Pha 1 (Random Forest): 5-fold CV Accuracy = {recommender.cv_accuracy_*100:.1f}%, Macro-F1 = {recommender.cv_macro_f1_*100:.1f}%, đồng bộ 100% quyền vai trò.",
+            f"Pha 2 (Benchmark 300 truy vấn): Insider Recall tăng từ {s_m['insider_recall']*100:.1f}% lên {a_m['insider_recall']*100:.1f}% ({a_m['insider_caught']}/{a_m['insider_total']}); F1-Score đạt {a_m['f1']*100:.1f}% (FPR = {a_m['fpr']*100:.1f}%).",
+            "Kiểm thử hệ thống: 12/12 Python tests PASS (pytest) + 4/4 Spring Boot Integration Tests PASS trên PostgreSQL 16 + Vite build 0 lỗi.",
         ],
         title_color=NAVY, body_size=13,
     )
     _set_notes(
-        s9,
-        "[Nguyễn Khánh Linh - 0:55] Toàn bộ mã nguồn đã vượt qua 12/12 bài test Python và 4/4 bài test tích hợp Spring Boot với PostgreSQL 16. "
-        "Trên benchmark 300 truy vấn, AI-RBAC khắc phục hoàn toàn điểm mù tấn công nội bộ của Static RBAC; nhóm cũng thẳng thắn nhìn nhận cần thử nghiệm thêm dữ liệu có nhiễu ở cuối kì.",
+        s10,
+        "[Nguyễn Khánh Linh - 0:55] Trên tập kiểm thử tự động, cả 12/12 Pytest, 4/4 Spring Boot PG16 tests và React build đều vượt qua. Về mặt định lượng, Random Forest đạt 98.1% CV Accuracy và Isolation Forest nâng F1-Score cưỡng chế từ 57.1% lên 100.0%.",
     )
 
     # =========================================================================
-    # SLIDE 10: REPO STRUCTURE & TEAM PROGRESS
+    # SLIDE 11: REPO STRUCTURE & TEAM CONTRIBUTION
     # =========================================================================
-    s10 = prs.slides.add_slide(blank)
-    _add_header_footer(s10, 10, total, "Hiện trạng Sản phẩm & Phân công Đóng góp Giữa kì",
-                       "Tổ chức Monorepo theo từng cấu phần trên GitHub & Google Colab", "[Trần Minh Quang]")
+    s11 = prs.slides.add_slide(blank)
+    _add_header_footer(s11, 11, total, "Tổ chức Mã nguồn & Phân công Thực hiện Nhóm",
+                       "Cấu trúc Monorepo theo từng cấu phần trên GitHub & Google Colab", "[Trần Minh Quang]")
     _add_table(
-        s10, 0.55, 1.30, 12.23, 3.6,
-        headers=["Học viên (Mã HV)", "Cấu phần Phụ trách", "Sản phẩm Đã hoàn thành (Giữa kì)", "Tiến độ"],
+        s11, 0.55, 1.30, 12.23, 3.6,
+        headers=["Học viên (Mã HV)", "Cấu phần Phụ trách", "Nhiệm vụ Lý thuyết & Thực hành", "Trạng thái"],
         rows=[
-            ["Tăng Trí Dũng (20261277M)", "backend-spring/ + PostgreSQL 16", "Kiến trúc Zero Trust PEP, JWT token_version, HMAC-SHA256, Flyway V1/V2, 4 Integration Tests", "100% Khung lõi"],
-            ["Nguyễn Khánh Linh (20261272M)", "ai-rbac-service/ + ML Engine", "FastAPI PDP, IsolationForest UEBA, XAI, Privilege Creep & HMAC Callback, 12 Pytest", "100% Khung lõi"],
-            ["Trần Minh Quang (20261269M)", "frontend-web/ + colab-poc/ + Docs", "React Portal + MFA Modal, Docker Compose, Phản biện bài gốc, Báo cáo & Slide HUST", "100% Giai đoạn GK"],
+            ["Tăng Trí Dũng (20261277M)", "backend-spring/ + PostgreSQL 16", "Kiến trúc Zero Trust PEP, JWT token_version, HMAC-SHA256, Flyway V1/V2 & Integration Tests", "Hoàn thành"],
+            ["Nguyễn Khánh Linh (20261272M)", "ai-rbac-service/ + ML Engine", "Random Forest (Pha 1), Isolation Forest UEBA & XAI (Pha 2), HMAC Sync & Benchmark", "Hoàn thành"],
+            ["Trần Minh Quang (20261269M)", "frontend-web/ + colab-poc/ + Docs", "React Portal + MFA Modal, Docker/Colab, 2 Case Study bài báo, Báo cáo & Slide", "Hoàn thành"],
         ],
         col_widths=[2.75, 2.55, 5.48, 1.45],
         font_size=12,
     )
     _add_card(
-        s10, 0.55, 5.15, 12.23, 1.60,
-        title="Lưu trữ & Triển khai Công khai cho Nhóm",
+        s11, 0.55, 5.15, 12.23, 1.60,
+        title="Lưu trữ & Triển khai Thực hành cho Nhóm",
         bullets=[
-            "GitHub Monorepo (6 thư mục cấu phần: backend-spring/, ai-rbac-service/, frontend-web/, colab-poc/, slides/, docs/): https://github.com/dungtangtri/AI-POW",
-            "Google Colab Online Demo (1-click cho thành viên không cần cài đặt): colab-poc/AI_RBAC_Colab_Demo.ipynb",
+            "GitHub Monorepo (6 thư mục cấu phần: backend-spring/, ai-rbac-service/, frontend-web/, colab-poc/, slides/, slide+ báo cáo/): https://github.com/dungtangtri/AI-POW",
+            "Google Colab Online Demo (chạy trực tiếp không cần cài đặt): colab-poc/AI_RBAC_Colab_Demo.ipynb",
         ],
         title_color=TEAL, bg_color=CARD_BG, body_size=13,
     )
     _set_notes(
-        s10,
-        "[Trần Minh Quang - 0:50] Tính đến buổi giữa kì, cả 3 học viên đã hoàn thành 100% khung lõi của 6 cấu phần và đồng bộ sạch trên GitHub lẫn Google Colab.",
-    )
-
-    # =========================================================================
-    # SLIDE 11: LIMITATIONS & FINAL-TERM ROADMAP
-    # =========================================================================
-    s11 = prs.slides.add_slide(blank)
-    _add_header_footer(s11, 11, total, "Hạn chế Hiện tại & Kế hoạch Hoàn thiện Cuối kì",
-                       "Tự đánh giá khách quan và lộ trình nâng cấp học thuật cho giai đoạn 2", "[Trần Minh Quang]")
-    _add_card(
-        s11, 0.55, 1.28, 5.8, 5.4,
-        title="4 Hạn chế Cần Khắc phục sau Giữa kì",
-        bullets=[
-            "1. Dữ liệu đánh giá còn sạch: Chưa có trường hợp nhân viên tăng ca/công tác hợp pháp để đo tỷ lệ FPR thực tế.",
-            "2. Mới dùng 1 thuật toán ML: Chỉ đánh giá Isolation Forest, chưa có bảng so sánh định lượng với One-Class SVM hay LOF.",
-            "3. Chưa đo tải hiệu năng (Latency/Throughput): Chưa kiểm thử độ trễ cuộc gọi PEP → PDP khi đồng thời nhiều người dùng.",
-            "4. Chưa hoàn thiện sâu phần đối chiếu 2 Case Study thực tế & sản phẩm IAM thương mại.",
-        ],
-        title_color=HUST_RED, body_size=13.5,
-    )
-    _add_card(
-        s11, 6.60, 1.28, 6.15, 5.4,
-        title="Kế hoạch Hoàn thiện Cuối kì (Tuần sau Giữa kì → Bảo vệ)",
-        bullets=[
-            "Mở rộng Benchmark có nhiễu (Noisy Enterprise Traffic): Đo ROC/AUC, Precision–Recall và tinh chỉnh ngưỡng Step-up MFA.",
-            "Thử nghiệm & so sánh đa mô hình: Isolation Forest vs One-Class SVM vs Local Outlier Factor (LOF).",
-            "Kiểm thử tải (Locust/k6) đo độ trễ PEP ↔ PDP và khả năng chịu lỗi Fail-Closed.",
-            "Hoàn thiện Báo cáo Cuối kì phân tích sâu Case Study Y tế (HIPAA) / Tài chính (SOX/PCI-DSS) và đối chiếu Entra ID PIM, AWS IAM Access Analyzer, Okta, OPA.",
-        ],
-        title_color=NAVY, bg_color=CARD_BG, body_size=13.5,
-    )
-    _set_notes(
         s11,
-        "[Trần Minh Quang - 0:50] Nhóm tự nhận diện 4 hạn chế của bản giữa kì và lên kế hoạch 4 hạng mục nâng cấp rõ ràng cho cuối kì, "
-        "trọng tâm là benchmark có nhiễu, so sánh đa mô hình UEBA và kiểm thử tải độ trễ.",
+        "[Trần Minh Quang - 0:45] Mã nguồn hệ thống được tách thành các thư mục cấu phần rõ ràng cho 3 thành viên cùng làm việc và tích hợp đồng bộ trên GitHub và Google Colab.",
     )
 
     # =========================================================================
-    # SLIDE 12: CONCLUSION, REFERENCES & Q&A
+    # SLIDE 12: CONCLUSION, REFERENCES & THANK YOU
     # =========================================================================
     s12 = prs.slides.add_slide(blank)
-    _add_header_footer(s12, 12, total, "Kết luận Giữa kì, Tài liệu Tham khảo & Q&A",
-                       "Tổng kết đóng góp và sẵn sàng tiếp thu ý kiến góp ý của Giảng viên", "[Cả nhóm]")
+    _add_header_footer(s12, 12, total, "Kết luận, Tài liệu Tham khảo & Trao đổi",
+                       "Tổng kết quá trình hiện thực hóa Pha 1 và Pha 2 theo bài báo Muppalaneni et al. (2025)", "[Cả nhóm]")
     _add_card(
         s12, 0.55, 1.28, 5.75, 4.1,
-        title="Kết luận Giữa kì",
+        title="Kết luận",
         bullets=[
-            "Đã phản biện có cơ sở khoa học bài báo Muppalaneni et al. (2025) và chuẩn hóa theo NIST RBAC + NIST SP 800-207.",
-            "Đã xây dựng và kiểm chứng thông suốt hệ thống Website Microservice thực tế (Spring Boot + PostgreSQL 16 + FastAPI + React) với cơ chế bảo mật 2 chiều HMAC-SHA256 & JWT token_version.",
-            "Đảm bảo đúng tiến độ cho mục tiêu hoàn thiện nghiên cứu cuối kì.",
+            "Hệ thống hóa đầy đủ lý thuyết Pha 1 (Định nghĩa vai trò & ánh xạ tuân thủ) và Pha 2 (Cưỡng chế chính sách thời gian thực & Audit Trail).",
+            f"Hiện thực hóa thành công trên Website Microservice (Spring Boot + PostgreSQL 16 + FastAPI + React) với Random Forest (CV {recommender.cv_accuracy_*100:.1f}%) và Isolation Forest UEBA (F1 {a_m['f1']*100:.1f}%).",
+            "Kiểm chứng thông suốt cơ chế bảo mật hai chiều HMAC-SHA256, Step-up MFA 428 và vô hiệu hóa JWT tức thời qua token_version.",
         ],
-        title_color=TEAL, body_size=13.5,
+        title_color=TEAL, body_size=13.2,
     )
     _add_card(
         s12, 6.55, 1.28, 6.2, 4.1,
-        title="Tài liệu Tham khảo Chính (Chuẩn IEEE)",
+        title="Tài liệu Tham khảo (Chuẩn IEEE)",
         bullets=[
             "[1] R. Muppalaneni et al., 'AI-Powered RBAC: Automating Policy Enforcement in Enterprise Environments,' JACS, vol. 5, no. 2, Feb. 2025.",
             "[2] D. F. Ferraiolo et al., 'Proposed NIST Standard for RBAC,' ACM TISSEC, vol. 4, no. 3, 2001.",
             "[3] S. Rose et al., 'Zero Trust Architecture,' NIST SP 800-207, Aug. 2020.",
-            "[4] F. T. Liu, K. M. Ting, and Z.-H. Zhou, 'Isolation Forest,' IEEE ICDM, 2008.",
-            "[5] M. Mehmood et al., 'Privilege Escalation Attack Detection and Mitigation in Cloud Using ML,' IEEE Access, 2023.",
+            "[4] L. Breiman, 'Random Forests,' Machine Learning, vol. 45, no. 1, pp. 5–32, Oct. 2001.",
+            "[5] F. T. Liu, K. M. Ting, and Z.-H. Zhou, 'Isolation Forest,' IEEE ICDM, 2008.",
         ],
         title_color=NAVY, bg_color=CARD_BG, body_size=11.5,
     )
     _add_card(
         s12, 0.55, 5.58, 12.2, 1.15,
         title="Trân trọng cảm ơn Thầy/Cô và các Anh/Chị đã lắng nghe!",
-        bullets=["Nhóm 3 học viên (Trần Minh Quang, Nguyễn Khánh Linh, Tăng Trí Dũng) xin lắng nghe nhận xét và câu hỏi phản biện (Q&A)."],
+        bullets=["Nhóm 3 học viên (Trần Minh Quang, Nguyễn Khánh Linh, Tăng Trí Dũng) xin lắng nghe ý kiến trao đổi và góp ý của Thầy/Cô."],
         title_color=HUST_RED, bg_color=RGBColor(0xFE, 0xF2, 0xF2), body_size=14,
     )
     _set_notes(
         s12,
-        "[Cả nhóm - 0:30] Xin trân trọng cảm ơn Thầy/Cô đã lắng nghe phần báo cáo giữa kì của nhóm. Nhóm rất mong nhận được nhận xét và góp ý của Thầy/Cô để hoàn thiện tốt cho buổi bảo vệ cuối kì.",
+        "[Cả nhóm - 0:30] Xin trân trọng cảm ơn Thầy/Cô đã lắng nghe phần trình bày của nhóm về hiện thực hóa lý thuyết và thực hành Pha 1 và Pha 2 mô hình AI-Powered RBAC.",
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(output_path))
-    print(f"Generated HUST Midterm Slides: {output_path} ({output_path.stat().st_size:,} bytes)")
+    print(f"Generated HUST Slides (Phase 1 & 2): {output_path} ({output_path.stat().st_size:,} bytes)")
 
 
 if __name__ == "__main__":

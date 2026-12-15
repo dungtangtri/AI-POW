@@ -119,7 +119,7 @@ public class InternalIamController {
         event.setFullName(user.getFullName());
         event.setRole(user.getRole());
         event.setRevokedPermissionsJson(revokedJson);
-        event.setReason(req.reason() == null ? "Privilege Creep Auto-Revocation" : req.reason());
+        event.setReason(req.reason() == null ? "AI Dynamic Role-Permission Alignment (Phase 2)" : req.reason());
         event.setTriggeredBy(actor);
         event.setComplianceRisks(risksStr);
         event.setCreatedAt(now);
@@ -144,7 +144,7 @@ public class InternalIamController {
         audit.setMlAnomalyScore(0.0);
         audit.setComplianceTags(risksStr.isBlank() ? "LEAST_PRIVILEGE" : risksStr);
         audit.setXaiReasonsJson(objectMapper.writeValueAsString(List.of(
-                "AI-RBAC Service gọi API thu hồi " + actuallyRevoked.size() + " quyền dư thừa: " + String.join(", ", actuallyRevoked)
+                "AI-RBAC Service đồng bộ lại " + actuallyRevoked.size() + " quyền ngoài phạm vi vai trò: " + String.join(", ", actuallyRevoked)
         )));
         audit.setEnforcementMode("AI_CALLBACK_REVOKE");
         audit.setIsHistoricalSeed(false);

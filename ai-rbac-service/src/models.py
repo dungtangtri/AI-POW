@@ -144,15 +144,18 @@ class EnforcementResult:
 
 
 @dataclass
-class PrivilegeCreepFinding:
+class RoleRecommendation:
     user_id: str
     full_name: str
-    role: str
+    current_role: str
+    recommended_role: str
+    confidence: float
     department: str
     assigned_count: int
-    used_count: int
-    unused_permissions: list[str]
-    peer_unexpected_permissions: list[str]
-    excess_ratio: float
-    compliance_risks: list[str]
+    canonical_count: int
+    extra_permissions: list[str]
+    missing_permissions: list[str]
+    compliance_tags: list[str]
+    top_features: list[str]
+    role_aligned: bool
     recommendation: str
